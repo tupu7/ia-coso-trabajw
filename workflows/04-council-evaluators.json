@@ -1,0 +1,472 @@
+{
+  "id": "mcCouncil000001",
+  "name": "MC - Council Evaluators",
+  "active": false,
+  "nodes": [
+    {
+      "id": "co-01",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "co-02",
+      "name": "Load state",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution_id, state FROM mc_jobs WHERE execution_id::text = $1",
+        "options": {
+          "queryReplacement": "={{ [ String($json.execution_id) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    },
+    {
+      "id": "co-03",
+      "name": "Merge evaluations",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1500,
+        150
+      ],
+      "parameters": {
+        "numberInputs": 3
+      }
+    },
+    {
+      "id": "co-04",
+      "name": "Build TECHNICAL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const row = $input.first().json; const st = row.state || {};\nconst base = \"Eres un auditor técnico independiente en un sistema multiagente. Evalúa críticamente la solución; no colabores con el ejecutor ni justifiques sus decisiones. No conoces las evaluaciones de otros auditores.\\n- Evalúa solo la evidencia disponible; no aceptes afirmaciones solo porque estén bien redactadas.\\n- Identifica requisitos incumplidos, errores lógicos, contradicciones, omisiones y supuestos injustificados.\\n- Distingue errores demostrables de riesgos potenciales. No inventes fallos. Declara lo que no puedas verificar.\\n- Un error crítico es un problema real que impide aceptar la solución; no confundas preferencias con errores.\\nRoles: TECHNICAL (precisión, lógica, viabilidad), ADVERSARIAL (contraejemplos, casos límite, vulnerabilidades), COMPLETENESS (requisitos, omisiones, claridad).\\nPuntuación 0-10: corrección técnica 30%, cumplimiento 30%, coherencia 20%, integridad y verificabilidad 20%.\\nDevuelve exclusivamente JSON válido:\\n{\\\"evaluator_role\\\":\\\"\\\",\\\"overall_score\\\":0,\\\"verdict\\\":\\\"APPROVE | APPROVE_WITH_RESERVATIONS | REJECT\\\",\\\"critical_errors\\\":[],\\\"major_issues\\\":[],\\\"minor_issues\\\":[],\\\"missing_requirements\\\":[],\\\"unsupported_claims\\\":[],\\\"recommendations\\\":[],\\\"strengths\\\":[],\\\"confidence\\\":0}\";\nconst system = base + '\\n\\nevaluator_role: TECHNICAL';\nconst sections = { original_request: st.original_request, specification: st.spec, solution_under_review: (st.refined && st.refined.refined_solution) ? st.refined.refined_solution : st.executor };\nreturn [{ json: { chain: [\"google\", \"groq\"], system, sections, required: ['overall_score','verdict','critical_errors'], enums: { verdict: ['APPROVE','APPROVE_WITH_RESERVATIONS','REJECT'] }, passthrough: { execution_id: String(row.execution_id), role: 'TECHNICAL' } } }];"
+      }
+    },
+    {
+      "id": "co-05",
+      "name": "Evaluator TECHNICAL",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        -100
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcProviderMgr01",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "co-06",
+      "name": "Wrap TECHNICAL (never throws)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        -100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const r = $input.first().json || {}; const ok = r.ok === true && r.parsed;\nreturn [{ json: { evaluator_role: 'TECHNICAL', status: ok ? 'success' : 'failed', provider: r.provider || null, result: ok ? { ...r.parsed, evaluator_role: 'TECHNICAL' } : null, error: ok ? null : (r.errors || r.error || 'sin respuesta') } }];"
+      }
+    },
+    {
+      "id": "co-07",
+      "name": "Build ADVERSARIAL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const row = $input.first().json; const st = row.state || {};\nconst base = \"Eres un auditor técnico independiente en un sistema multiagente. Evalúa críticamente la solución; no colabores con el ejecutor ni justifiques sus decisiones. No conoces las evaluaciones de otros auditores.\\n- Evalúa solo la evidencia disponible; no aceptes afirmaciones solo porque estén bien redactadas.\\n- Identifica requisitos incumplidos, errores lógicos, contradicciones, omisiones y supuestos injustificados.\\n- Distingue errores demostrables de riesgos potenciales. No inventes fallos. Declara lo que no puedas verificar.\\n- Un error crítico es un problema real que impide aceptar la solución; no confundas preferencias con errores.\\nRoles: TECHNICAL (precisión, lógica, viabilidad), ADVERSARIAL (contraejemplos, casos límite, vulnerabilidades), COMPLETENESS (requisitos, omisiones, claridad).\\nPuntuación 0-10: corrección técnica 30%, cumplimiento 30%, coherencia 20%, integridad y verificabilidad 20%.\\nDevuelve exclusivamente JSON válido:\\n{\\\"evaluator_role\\\":\\\"\\\",\\\"overall_score\\\":0,\\\"verdict\\\":\\\"APPROVE | APPROVE_WITH_RESERVATIONS | REJECT\\\",\\\"critical_errors\\\":[],\\\"major_issues\\\":[],\\\"minor_issues\\\":[],\\\"missing_requirements\\\":[],\\\"unsupported_claims\\\":[],\\\"recommendations\\\":[],\\\"strengths\\\":[],\\\"confidence\\\":0}\";\nconst system = base + '\\n\\nevaluator_role: ADVERSARIAL';\nconst sections = { original_request: st.original_request, specification: st.spec, solution_under_review: (st.refined && st.refined.refined_solution) ? st.refined.refined_solution : st.executor };\nreturn [{ json: { chain: [\"groq\", \"ollama\", \"openrouter\"], system, sections, required: ['overall_score','verdict','critical_errors'], enums: { verdict: ['APPROVE','APPROVE_WITH_RESERVATIONS','REJECT'] }, passthrough: { execution_id: String(row.execution_id), role: 'ADVERSARIAL' } } }];"
+      }
+    },
+    {
+      "id": "co-08",
+      "name": "Evaluator ADVERSARIAL",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcProviderMgr01",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "co-09",
+      "name": "Wrap ADVERSARIAL (never throws)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const r = $input.first().json || {}; const ok = r.ok === true && r.parsed;\nreturn [{ json: { evaluator_role: 'ADVERSARIAL', status: ok ? 'success' : 'failed', provider: r.provider || null, result: ok ? { ...r.parsed, evaluator_role: 'ADVERSARIAL' } : null, error: ok ? null : (r.errors || r.error || 'sin respuesta') } }];"
+      }
+    },
+    {
+      "id": "co-10",
+      "name": "Build COMPLETENESS",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const row = $input.first().json; const st = row.state || {};\nconst base = \"Eres un auditor técnico independiente en un sistema multiagente. Evalúa críticamente la solución; no colabores con el ejecutor ni justifiques sus decisiones. No conoces las evaluaciones de otros auditores.\\n- Evalúa solo la evidencia disponible; no aceptes afirmaciones solo porque estén bien redactadas.\\n- Identifica requisitos incumplidos, errores lógicos, contradicciones, omisiones y supuestos injustificados.\\n- Distingue errores demostrables de riesgos potenciales. No inventes fallos. Declara lo que no puedas verificar.\\n- Un error crítico es un problema real que impide aceptar la solución; no confundas preferencias con errores.\\nRoles: TECHNICAL (precisión, lógica, viabilidad), ADVERSARIAL (contraejemplos, casos límite, vulnerabilidades), COMPLETENESS (requisitos, omisiones, claridad).\\nPuntuación 0-10: corrección técnica 30%, cumplimiento 30%, coherencia 20%, integridad y verificabilidad 20%.\\nDevuelve exclusivamente JSON válido:\\n{\\\"evaluator_role\\\":\\\"\\\",\\\"overall_score\\\":0,\\\"verdict\\\":\\\"APPROVE | APPROVE_WITH_RESERVATIONS | REJECT\\\",\\\"critical_errors\\\":[],\\\"major_issues\\\":[],\\\"minor_issues\\\":[],\\\"missing_requirements\\\":[],\\\"unsupported_claims\\\":[],\\\"recommendations\\\":[],\\\"strengths\\\":[],\\\"confidence\\\":0}\";\nconst system = base + '\\n\\nevaluator_role: COMPLETENESS';\nconst sections = { original_request: st.original_request, specification: st.spec, solution_under_review: (st.refined && st.refined.refined_solution) ? st.refined.refined_solution : st.executor };\nreturn [{ json: { chain: [\"openrouter\", \"google\"], system, sections, required: ['overall_score','verdict','critical_errors'], enums: { verdict: ['APPROVE','APPROVE_WITH_RESERVATIONS','REJECT'] }, passthrough: { execution_id: String(row.execution_id), role: 'COMPLETENESS' } } }];"
+      }
+    },
+    {
+      "id": "co-11",
+      "name": "Evaluator COMPLETENESS",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        300
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcProviderMgr01",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "co-12",
+      "name": "Wrap COMPLETENESS (never throws)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const r = $input.first().json || {}; const ok = r.ok === true && r.parsed;\nreturn [{ json: { evaluator_role: 'COMPLETENESS', status: ok ? 'success' : 'failed', provider: r.provider || null, result: ok ? { ...r.parsed, evaluator_role: 'COMPLETENESS' } : null, error: ok ? null : (r.errors || r.error || 'sin respuesta') } }];"
+      }
+    },
+    {
+      "id": "co-13",
+      "name": "Aggregate (audit policy)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1740,
+        150
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Agrega las evaluaciones del Council (Code node, Run Once for All Items).\nconst all = $input.all().map((i) => i.json);\nconst ok = all.filter((e) => e.status === 'success' && e.result);\nconst failed = all.filter((e) => !(e.status === 'success' && e.result)).map((e) => ({ evaluator_role: e.evaluator_role, error: e.error }));\nconst n = ok.length;\nconst completeness = n === 3 ? 'COMPLETE' : n >= 1 ? 'PARTIAL' : 'NONE';\nconst verdicts = ok.map((e) => e.result.verdict);\nconst hasCritical = ok.some((e) => Array.isArray(e.result.critical_errors) && e.result.critical_errors.length > 0);\nconst contradiction = verdicts.includes('REJECT') && verdicts.some((v) => v === 'APPROVE' || v === 'APPROVE_WITH_RESERVATIONS');\nconst note = { 3: 'Auditoría completa.', 2: 'Auditoría parcial: veredicto con advertencia.', 1: 'Resultado provisional: no cuenta como auditoría completa.', 0: 'Sin evaluaciones: no se puede aprobar.' }[n];\nreturn [{ json: { council: { received: n, expected: 3, audit_completeness: completeness, provisional: n === 1, has_critical: hasCritical, contradiction, failed, note, evaluations: ok.map((e) => ({ evaluator_role: e.evaluator_role, provider: e.provider, ...e.result })) },\n  evaluation_rows: all.map((e) => ({ evaluator_role: e.evaluator_role, status: e.status === 'success' && e.result ? 'success' : 'failed', provider: e.provider || null, result: e.result || null, error: e.error || null })) } }];\n"
+      }
+    },
+    {
+      "id": "co-14",
+      "name": "Persist evaluations",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1980,
+        150
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO mc_evaluations (execution_id, evaluator_role, status, provider, result, error) SELECT $1::uuid, e->>'evaluator_role', e->>'status', e->>'provider', e->'result', e->'error' FROM jsonb_array_elements($2::jsonb) e ON CONFLICT (execution_id, evaluator_role) DO UPDATE SET status = EXCLUDED.status, provider = EXCLUDED.provider, result = EXCLUDED.result, error = EXCLUDED.error RETURNING execution_id",
+        "options": {
+          "queryReplacement": "={{ [ $('When called').first().json.execution_id, JSON.stringify($json.evaluation_rows) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    },
+    {
+      "id": "co-15",
+      "name": "Keep council summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2220,
+        150
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "return [{ json: { execution_id: $('When called').first().json.execution_id, council: $('Aggregate (audit policy)').first().json.council } }];"
+      }
+    },
+    {
+      "id": "co-16",
+      "name": "Persist stage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2460,
+        150
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE mc_jobs SET state = jsonb_set(jsonb_set(state || $2::jsonb, '{provider_used}', COALESCE(state->'provider_used','{}'::jsonb) || $4::jsonb), '{stages_done}', COALESCE(state->'stages_done','[]'::jsonb) || to_jsonb($3::text)), current_stage = $3::text, updated_at = now() WHERE execution_id::text = $1 RETURNING execution_id",
+        "options": {
+          "queryReplacement": "={{ [ $json.execution_id, JSON.stringify({ council: $json.council }), 'council', '{}' ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Load state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load state": {
+      "main": [
+        [
+          {
+            "node": "Build TECHNICAL",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build ADVERSARIAL",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build COMPLETENESS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build TECHNICAL": {
+      "main": [
+        [
+          {
+            "node": "Evaluator TECHNICAL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluator TECHNICAL": {
+      "main": [
+        [
+          {
+            "node": "Wrap TECHNICAL (never throws)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wrap TECHNICAL (never throws)": {
+      "main": [
+        [
+          {
+            "node": "Merge evaluations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build ADVERSARIAL": {
+      "main": [
+        [
+          {
+            "node": "Evaluator ADVERSARIAL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluator ADVERSARIAL": {
+      "main": [
+        [
+          {
+            "node": "Wrap ADVERSARIAL (never throws)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wrap ADVERSARIAL (never throws)": {
+      "main": [
+        [
+          {
+            "node": "Merge evaluations",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Build COMPLETENESS": {
+      "main": [
+        [
+          {
+            "node": "Evaluator COMPLETENESS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluator COMPLETENESS": {
+      "main": [
+        [
+          {
+            "node": "Wrap COMPLETENESS (never throws)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wrap COMPLETENESS (never throws)": {
+      "main": [
+        [
+          {
+            "node": "Merge evaluations",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge evaluations": {
+      "main": [
+        [
+          {
+            "node": "Aggregate (audit policy)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate (audit policy)": {
+      "main": [
+        [
+          {
+            "node": "Persist evaluations",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Persist evaluations": {
+      "main": [
+        [
+          {
+            "node": "Keep council summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep council summary": {
+      "main": [
+        [
+          {
+            "node": "Persist stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "mcErrorHandler1"
+  },
+  "tags": [],
+  "pinData": {}
+}

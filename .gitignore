@@ -1,0 +1,5 @@
+﻿.env
+*.db
+*.sqlite
+node_modules/
+__pycache__/

@@ -1,0 +1,181 @@
+{
+  "id": "mcJudge00000001",
+  "name": "MC - Final Judge",
+  "active": false,
+  "nodes": [
+    {
+      "id": "ju-01",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "ju-02",
+      "name": "Load state",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution_id, state FROM mc_jobs WHERE execution_id::text = $1",
+        "options": {
+          "queryReplacement": "={{ [ String($json.execution_id) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    },
+    {
+      "id": "ju-03",
+      "name": "Build request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const row = $input.first().json; const st = row.state || {};\nconst system = \"Eres el Juez Principal de un sistema multiagente. No eres un agente de consenso: determinas si la solución cumple realmente los requisitos.\\n- Compara la solución con los requisitos; analiza cada evaluación, sus coincidencias y discrepancias, y si están justificadas por evidencia.\\n- Prioriza errores críticos sobre puntuaciones. No aceptes por mayoría. No inventes información ni declares verificaciones no realizadas.\\n- Error crítico sin resolver => REJECTED. Sin evidencia suficiente => INSUFFICIENT_EVIDENCE. No confundas recomendaciones opcionales con requisitos.\\n- Indica en tu resumen si la auditoría es incompleta (el estado oficial lo fija el sistema).\\nVeredictos: APPROVED | APPROVED_WITH_RESERVATIONS | REJECTED | INSUFFICIENT_EVIDENCE.\\nDevuelve exclusivamente JSON válido:\\n{\\\"final_verdict\\\":\\\"\\\",\\\"final_score\\\":0,\\\"audit_completeness\\\":\\\"COMPLETE | PARTIAL | NONE\\\",\\\"executive_summary\\\":\\\"\\\",\\\"confirmed_errors\\\":[],\\\"disputed_findings\\\":[],\\\"unresolved_issues\\\":[],\\\"requirements_compliance\\\":[],\\\"final_solution\\\":\\\"\\\",\\\"recommended_actions\\\":[],\\\"reasoning_summary\\\":\\\"\\\"}\";\nconst c = st.council || { received: 0, audit_completeness: 'NONE' };\nconst sections = { original_request: st.original_request, specification: st.spec, solution: (st.refined && st.refined.refined_solution) ? st.refined.refined_solution : st.executor,\n  council_status: { received: c.received, expected: 3, audit_completeness: c.audit_completeness, failed: c.failed, contradiction: c.contradiction }, evaluations: c.evaluations || [] };\nreturn [{ json: { chain: ['google','groq'], system, sections, required: ['final_verdict','final_score','final_solution'], enums: { final_verdict: ['APPROVED','APPROVED_WITH_RESERVATIONS','REJECTED','INSUFFICIENT_EVIDENCE'] }, passthrough: { execution_id: String(row.execution_id), stage: 'judge', council: c } } }];"
+      }
+    },
+    {
+      "id": "ju-04",
+      "name": "Provider Fallback Manager",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcProviderMgr01",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "ju-05",
+      "name": "Judge gate (deterministic)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Compuerta determinista sobre el veredicto del juez (Code node). No confía ciegamente en el LLM.\nconst r = $input.first().json;               // salida del Provider Manager\nconst council = r.council;       // resumen del council\nif (!r.ok) throw new Error('Juez sin respuesta válida: ' + JSON.stringify(r.errors).slice(0, 500));\nconst j = { ...r.parsed };\nconst rank = { REJECTED: 0, INSUFFICIENT_EVIDENCE: 0, APPROVED_WITH_RESERVATIONS: 1, APPROVED: 2 };\nconst notes = [];\nconst cap = (v) => { if (rank[j.final_verdict] > rank[v]) { notes.push(`Veredicto limitado a ${v}`); j.final_verdict = v; } };\nj.audit_completeness = council.audit_completeness;          // nunca lo decide el LLM\nif (council.received === 0) { j.final_verdict = 'INSUFFICIENT_EVIDENCE'; notes.push('Sin evaluaciones del Council'); }\nif (Array.isArray(j.confirmed_errors) && j.confirmed_errors.length && rank[j.final_verdict] > 0) { j.final_verdict = 'REJECTED'; notes.push('Errores confirmados por el juez'); }\nif (council.has_critical && (!Array.isArray(j.disputed_findings) || !j.disputed_findings.length) && !(j.confirmed_errors || []).length) cap('APPROVED_WITH_RESERVATIONS');\nif (council.audit_completeness !== 'COMPLETE') cap('APPROVED_WITH_RESERVATIONS');\nif (council.provisional) { j.provisional = true; }\nj.gate_notes = notes;\nreturn [{ json: { execution_id: r.execution_id, judge: j } }];\n"
+      }
+    },
+    {
+      "id": "ju-06",
+      "name": "Persist final result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE mc_jobs SET state = jsonb_set(state || jsonb_build_object('judge', $2::jsonb), '{stages_done}', COALESCE(state->'stages_done','[]'::jsonb) || '\"judge\"'::jsonb), status = 'done', current_stage = 'done', final_verdict = $2::jsonb->>'final_verdict', final_result = $2::jsonb, lease_until = NULL, updated_at = now() WHERE execution_id::text = $1 RETURNING execution_id",
+        "options": {
+          "queryReplacement": "={{ [ $json.execution_id, JSON.stringify($json.judge) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Load state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load state": {
+      "main": [
+        [
+          {
+            "node": "Build request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build request": {
+      "main": [
+        [
+          {
+            "node": "Provider Fallback Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Provider Fallback Manager": {
+      "main": [
+        [
+          {
+            "node": "Judge gate (deterministic)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Judge gate (deterministic)": {
+      "main": [
+        [
+          {
+            "node": "Persist final result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "mcErrorHandler1"
+  },
+  "tags": [],
+  "pinData": {}
+}
