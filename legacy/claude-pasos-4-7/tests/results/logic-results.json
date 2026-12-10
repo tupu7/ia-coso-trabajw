@@ -1,0 +1,172 @@
+{
+  "generated_at": "2026-12-10T05:41:53.874Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "T2",
+      "name": "OpenRouter 429 -> backoff y fallback a Gemini",
+      "status": "PASS",
+      "evidence": {
+        "calls": [
+          "openrouter",
+          "openrouter",
+          "openrouter",
+          "openrouter",
+          "google"
+        ],
+        "errors": 4
+      }
+    },
+    {
+      "id": "T3",
+      "name": "OpenRouter 503 -> fallback a Gemini",
+      "status": "PASS",
+      "evidence": {
+        "errors": [
+          "http_503",
+          "http_503",
+          "http_503",
+          "http_503"
+        ]
+      }
+    },
+    {
+      "id": "T3b",
+      "name": "Todos los proveedores fallan -> ok:false controlado",
+      "status": "PASS",
+      "evidence": {
+        "attempts": 8
+      }
+    },
+    {
+      "id": "T4",
+      "name": "Groq error -> fallback a Ollama",
+      "status": "PASS",
+      "evidence": {
+        "errors": [
+          "http_500",
+          "http_500",
+          "http_500",
+          "http_500"
+        ]
+      }
+    },
+    {
+      "id": "T4b",
+      "name": "Timeout de Groq -> fallback",
+      "status": "PASS",
+      "evidence": {}
+    },
+    {
+      "id": "T5a",
+      "name": "JSON malformado no se interpreta como válido",
+      "status": "PASS",
+      "evidence": {
+        "calls": 2
+      }
+    },
+    {
+      "id": "T5b",
+      "name": "JSON envuelto en Markdown se normaliza",
+      "status": "PASS",
+      "evidence": {}
+    },
+    {
+      "id": "T5c",
+      "name": "Falta clave obligatoria -> rechazado",
+      "status": "PASS",
+      "evidence": {}
+    },
+    {
+      "id": "CB",
+      "name": "Circuit breaker abierto evita nuevas llamadas",
+      "status": "PASS",
+      "evidence": {
+        "calls": 3
+      }
+    },
+    {
+      "id": "OR",
+      "name": "Contador diario de OpenRouter bloquea al llegar al límite",
+      "status": "PASS",
+      "evidence": {
+        "calls": 1
+      }
+    },
+    {
+      "id": "DB1",
+      "name": "Dos ejecuciones concurrentes suman sus fallos (deltas aditivos, sin last-write-wins)",
+      "status": "PASS",
+      "evidence": {
+        "fails": 4
+      }
+    },
+    {
+      "id": "BUD",
+      "name": "Presupuesto de tiempo agotado -> corta con budget_exhausted (no agota el lease)",
+      "status": "PASS",
+      "evidence": {
+        "attempts": 2
+      }
+    },
+    {
+      "id": "DAY",
+      "name": "El contador de OpenRouter se reinicia al cambiar el día (UTC)",
+      "status": "PASS",
+      "evidence": {
+        "count": 1
+      }
+    },
+    {
+      "id": "DB0",
+      "name": "BD de estado no disponible -> el Provider Manager sigue operando (fail-open documentado)",
+      "status": "PASS",
+      "evidence": {}
+    },
+    {
+      "id": "SEC",
+      "name": "Contenido no confiable va en <untrusted>, fuera del system prompt, sin romper la etiqueta",
+      "status": "PASS",
+      "evidence": {}
+    },
+    {
+      "id": "T6",
+      "name": "Un evaluador falla -> auditoría parcial, se registra el fallo",
+      "status": "PASS",
+      "evidence": "Auditoría parcial: veredicto con advertencia."
+    },
+    {
+      "id": "T7",
+      "name": "Evaluadores contradictorios detectados (sin promediar)",
+      "status": "PASS",
+      "evidence": {}
+    },
+    {
+      "id": "T6b",
+      "name": "0 evaluaciones -> nunca aprobado",
+      "status": "PASS",
+      "evidence": [
+        "Sin evaluaciones del Council"
+      ]
+    },
+    {
+      "id": "T8",
+      "name": "Error crítico confirmado -> REJECTED; crítico ignorado -> máx. con reservas",
+      "status": "PASS",
+      "evidence": {
+        "g1": [
+          "Errores confirmados por el juez"
+        ],
+        "g2": [
+          "Veredicto limitado a APPROVED_WITH_RESERVATIONS"
+        ]
+      }
+    },
+    {
+      "id": "T6c",
+      "name": "Juez no puede declarar auditoría COMPLETE si faltan evaluaciones",
+      "status": "PASS",
+      "evidence": {}
+    }
+  ]
+}

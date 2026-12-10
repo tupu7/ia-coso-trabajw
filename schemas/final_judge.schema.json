@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FinalJudgeOutput",
+  "type": "object",
+  "required": [
+    "final_verdict",
+    "final_score",
+    "audit_completeness",
+    "executive_summary",
+    "confirmed_errors",
+    "disputed_findings",
+    "unresolved_issues",
+    "requirements_compliance",
+    "final_solution",
+    "recommended_actions",
+    "reasoning_summary"
+  ],
+  "properties": {
+    "final_verdict": {
+      "type": "string",
+      "enum": ["APPROVED", "APPROVED_WITH_RESERVATIONS", "REJECTED", "INSUFFICIENT_EVIDENCE"]
+    },
+    "final_score": { "type": "number", "minimum": 0, "maximum": 10 },
+    "audit_completeness": { "type": "string", "enum": ["COMPLETE", "PARTIAL", "PROVISIONAL", "NONE"] },
+    "executive_summary": { "type": "string", "minLength": 1 },
+    "confirmed_errors": { "type": "array", "items": { "type": "string" } },
+    "disputed_findings": { "type": "array", "items": { "type": "string" } },
+    "unresolved_issues": { "type": "array", "items": { "type": "string" } },
+    "requirements_compliance": { "type": "array", "items": { "type": "string" } },
+    "final_solution": { "type": "string" },
+    "recommended_actions": { "type": "array", "items": { "type": "string" } },
+    "reasoning_summary": { "type": "string", "minLength": 1 }
+  }
+}

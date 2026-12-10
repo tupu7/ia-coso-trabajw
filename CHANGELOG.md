@@ -1,12 +1,12 @@
 # CHANGELOG
-## Integración 2026-12-10 (sobre n8n-council-pasos-4-7)
-- Circuit breaker y contador diario de OpenRouter movidos de static data a PostgreSQL (`mc_provider_state`, deltas atómicos).
-- Presupuesto de tiempo por llamada al Provider Manager (`MC_STAGE_BUDGET_MS`); timeout por defecto 120 s → 60 s.
-- Frontend: `Idempotency-Key` nueva por envío; E2E `t11b`.
-- CORS restringido a `MC_ALLOWED_ORIGINS`.
-- `import_workflows.sh` resuelve el ID real de la credencial Postgres.
-- `.env.example` sin secretos; se elimina `.env.addon.example`.
-- Tests: 16 → 20 (DB1, BUD, DAY, DB0). Harness con BD simulada.
-- NO incluido: integración con el proyecto de Antigravity (no estaba disponible). Ver docs/INTEGRATION_REPORT.md.
-## Original (Claude, pasos 4-7)
-- 10 workflows, API asíncrona, frontend, pruebas de lógica y E2E. Ver `originals/`.
+## 2026-12-10 — integración sobre el proyecto Antigravity
+- Cuota diaria y circuit breaker atómicos (store de archivo y PostgreSQL); `provider_client.js` reserva antes de llamar.
+- Tests `tests/atomic.test.js` (baseline original 2/5 → 5/5).
+- Paquete anterior de Claude movido a `legacy/claude-pasos-4-7/`.
+- `.gitignore` en UTF-8 sin BOM.
+- Auditoría en `docs/COMPATIBILIDAD_AUDIT.md` → ver `docs/COMPATIBILITY_AUDIT.md`.
+- Gateway `frontend/server.js`: API (`/jobs`, `/jobs/status`, `/jobs/result`, `/health`, `/recover`), idempotencia, validación, lease + heartbeat, recuperación periódica; tests G1–G8 (9/9, simulados).
+- `store.js`: `acquireLease`, `releaseLease`, `findRecoverable`, `reopenFailed` (archivo y PostgreSQL); `db/init/02_lease.sql`.
+- `docker-compose.yml`: n8n sin API keys; gateway instala `pg`.
+- `.gitignore`: `.env`, `.env.*`, `!.env.example`, `*.zip`.
+- `docs/INTEGRATION_REVIEW_V2.md`.

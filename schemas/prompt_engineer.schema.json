@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PromptEngineerOutput",
+  "type": "object",
+  "required": [
+    "objective",
+    "optimized_prompt",
+    "functional_requirements",
+    "non_functional_requirements",
+    "constraints",
+    "acceptance_criteria",
+    "assumptions",
+    "missing_information"
+  ],
+  "properties": {
+    "objective": { "type": "string", "minLength": 1 },
+    "optimized_prompt": { "type": "string", "minLength": 1 },
+    "functional_requirements": { "type": "array", "items": { "type": "string" } },
+    "non_functional_requirements": { "type": "array", "items": { "type": "string" } },
+    "constraints": { "type": "array", "items": { "type": "string" } },
+    "acceptance_criteria": { "type": "array", "items": { "type": "string" } },
+    "assumptions": { "type": "array", "items": { "type": "string" } },
+    "missing_information": { "type": "array", "items": { "type": "string" } }
+  }
+}

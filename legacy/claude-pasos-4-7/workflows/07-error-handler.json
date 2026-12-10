@@ -1,0 +1,60 @@
+{
+  "id": "mcErrorHandler1",
+  "name": "MC - Error Handler",
+  "active": false,
+  "nodes": [
+    {
+      "id": "eh-01",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "eh-02",
+      "name": "Log error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO mc_error_log (workflow, node, message, execution_ref) VALUES ($1, $2, $3, $4)",
+        "options": {
+          "queryReplacement": "={{ [ $json.workflow?.name || '', $json.execution?.lastNodeExecuted || '', ($json.execution?.error?.message || '').slice(0, 2000), String($json.execution?.id || '') ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Log error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC"
+  },
+  "tags": [],
+  "pinData": {}
+}

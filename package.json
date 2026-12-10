@@ -1,0 +1,2 @@
+{ "name": "n8n-multiagent-council", "version": "0.2.0", "private": true, "license": "UNLICENSED",
+  "engines": { "node": ">=20" }, "scripts": { "test": "node tests/run_all.js" }, "dependencies": { "pg": "^8.13.0" } }

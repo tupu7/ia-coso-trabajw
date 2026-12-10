@@ -1,0 +1,483 @@
+{
+  "id": "mcMainOrch0001",
+  "name": "MC - Main Orchestrator",
+  "active": false,
+  "nodes": [
+    {
+      "id": "main-01",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "main-02",
+      "name": "Acquire lease + load state",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE mc_jobs SET lease_owner = $2, lease_until = now() + interval '10 minutes', status = 'processing', updated_at = now() WHERE execution_id::text = $1 AND status <> 'done' AND status <> 'failed' AND (lease_until IS NULL OR lease_until < now() OR lease_owner = $2) RETURNING execution_id, state, retry_count",
+        "options": {
+          "queryReplacement": "={{ [ String($('When called').first().json.execution_id), String($execution.id) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    },
+    {
+      "id": "main-03",
+      "name": "Router (next pending stage)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const row = $input.first().json; const done = (row.state && row.state.stages_done) || [];\nconst order = ['prompt_engineer','executor','refiner','council','judge'];\nconst next = order.find((s) => !done.includes(s)) || 'done';\nreturn [{ json: { execution_id: String(row.execution_id), next_stage: next } }];"
+      }
+    },
+    {
+      "id": "main-04",
+      "name": "Switch stage",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.next_stage }}",
+                    "rightValue": "prompt_engineer",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "prompt_engineer"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.next_stage }}",
+                    "rightValue": "executor",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "executor"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.next_stage }}",
+                    "rightValue": "refiner",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "refiner"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.next_stage }}",
+                    "rightValue": "council",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "council"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.next_stage }}",
+                    "rightValue": "judge",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "judge"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "main-05",
+      "name": "Mark stage failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1200,
+        420
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE mc_jobs SET status = CASE WHEN retry_count + 1 >= 5 THEN 'failed' ELSE 'failed_stage' END, retry_count = retry_count + 1, last_error = left($2, 2000), lease_until = NULL, updated_at = now() WHERE execution_id::text = $1",
+        "options": {
+          "queryReplacement": "={{ [ $('Router (next pending stage)').first().json.execution_id, JSON.stringify($json.error || $json).slice(0, 2000) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    },
+    {
+      "id": "main-06",
+      "name": "Run prompt_engineer",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        -220
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcPromptEng0001",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "main-07",
+      "name": "Run executor",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        -110
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcExecutor00001",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "main-08",
+      "name": "Run refiner",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcRefiner000001",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "main-09",
+      "name": "Run council",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        110
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcCouncil000001",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "id": "main-10",
+      "name": "Run judge",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        220
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcJudge00000001",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "onError": "continueErrorOutput"
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Acquire lease + load state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Acquire lease + load state": {
+      "main": [
+        [
+          {
+            "node": "Router (next pending stage)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Router (next pending stage)": {
+      "main": [
+        [
+          {
+            "node": "Switch stage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch stage": {
+      "main": [
+        [
+          {
+            "node": "Run prompt_engineer",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run executor",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run refiner",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run council",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run judge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run prompt_engineer": {
+      "main": [
+        [
+          {
+            "node": "Acquire lease + load state",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark stage failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run executor": {
+      "main": [
+        [
+          {
+            "node": "Acquire lease + load state",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark stage failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run refiner": {
+      "main": [
+        [
+          {
+            "node": "Acquire lease + load state",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark stage failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run council": {
+      "main": [
+        [
+          {
+            "node": "Acquire lease + load state",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark stage failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run judge": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Mark stage failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "mcErrorHandler1"
+  },
+  "tags": [],
+  "pinData": {}
+}
