@@ -9,29 +9,32 @@
       "type": "n8n-nodes-base.errorTrigger",
       "typeVersion": 1,
       "position": [
-        260,
+        240,
         0
       ],
       "parameters": {}
     },
     {
       "id": "eh-02",
-      "name": "Log error in gateway",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "Log error",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
       "position": [
-        520,
+        480,
         0
       ],
       "parameters": {
-        "method": "POST",
-        "url": "http://gateway:8081/internal/error-log",
+        "operation": "executeQuery",
+        "query": "INSERT INTO mc_error_log (workflow, node, message, execution_ref) VALUES ($1, $2, $3, $4)",
         "options": {
-          "timeout": 15000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ workflow: $json.workflow && $json.workflow.name, node: $json.execution && $json.execution.lastNodeExecuted, message: $json.execution && $json.execution.error && $json.execution.error.message }) }}"
+          "queryReplacement": "={{ [ $json.workflow?.name || '', $json.execution?.lastNodeExecuted || '', ($json.execution?.error?.message || '').slice(0, 2000), String($json.execution?.id || '') ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
       }
     }
   ],
@@ -40,7 +43,7 @@
       "main": [
         [
           {
-            "node": "Log error in gateway",
+            "node": "Log error",
             "type": "main",
             "index": 0
           }
@@ -52,6 +55,6 @@
     "executionOrder": "v1",
     "timezone": "UTC"
   },
-  "pinData": {},
-  "tags": []
+  "tags": [],
+  "pinData": {}
 }

@@ -1,44 +1,46 @@
-# n8n Multi-Agent Council (integrado)
+# n8n Multi-Agent Council — paquete integrado (pasos 4–7 + correcciones)
 
-Sistema multiagente local: **Prompt Engineer → Executor → Refiner → Council (3 auditores independientes) → Juez**, con n8n como orquestador, motor de resiliencia en Node (`src/`), PostgreSQL y API/frontend asíncronos. Coste de inferencia $0 con los niveles gratuitos de Gemini, Groq y OpenRouter (sin garantía de disponibilidad); Ollama opcional.
+> **Estado: NO probado en n8n real.** No incluye la integración con el proyecto de Antigravity. Lee `docs/INTEGRATION_REPORT.md`.
 
-> Estado de la validación: ver `docs/VALIDATION_REPORT.md`. Las pruebas con **Docker + APIs reales** (T1, T9–T12 E2E) están pendientes hasta que las ejecutes tú.
+Complemento para `n8n-multiagent-council`. Cópialo sobre la raíz del proyecto (no pisa `src/`, `schemas/` ni `config/`).
 
-## Requisitos (Windows)
-Docker Desktop (WSL2), Git. Opcional: Node 20+ y Python 3 para las pruebas y para regenerar los workflows.
-
-## Instalación
-1. `copy .env.example .env` y edita `.env`: pon tus claves (`GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY`) y cambia las contraseñas/`N8N_ENCRYPTION_KEY` (por ejemplo con `openssl rand -hex 32`). **Nunca subas `.env` a Git** (ya está en `.gitignore`).
-2. `docker compose up -d --build` (el primer arranque del gateway ejecuta `npm install`; espera ~1–2 min). Comprueba `http://127.0.0.1:8080/health`.
-3. Importa los workflows: PowerShell `./scripts/import_workflows.ps1` (o Git Bash `./scripts/import_workflows.sh`). Si no se pudieran activar solos, abre `http://127.0.0.1:5678` y activa **MC - Main Orchestrator**, **MC - Provider Fallback Manager (health)** y **MC - Execution Recovery**; en cada workflow, *Settings → Error workflow* = **MC - Error Handler** (ya viene configurado en el JSON).
-4. Abre `http://127.0.0.1:8080`.
-
-Volumen de PostgreSQL ya existente: el gateway aplica solo la migración `02_lease_and_recovery.sql` al arrancar; no hace falta recrearlo.
-
-## API (puerto 8080)
-| Ruta | Respuesta |
+## Contenido
+| Ruta | Qué es |
 |---|---|
-| `POST /jobs` `{"request":"…"}` + cabecera opcional `Idempotency-Key` | `202` con `execution_id`; `200 duplicate:true` si la clave (o el texto, sin clave) ya existe; `400` entrada inválida; `413` cuerpo grande |
-| `GET /jobs/status?id=` | estado, etapa, proveedores usados, completitud de auditoría; `400` id inválido, `404` no existe |
-| `GET /jobs/result?id=` | `200` veredicto y solución; `202` si aún no termina |
-| `GET /jobs?limit=` | historial |
-| `GET /health` | `{status, mode, db, n8n}` (503 si la BD falla) |
-| `POST /recover[?id=]` | reanuda trabajos interrumpidos (con `id` también reabre uno `failed`) |
+| `workflows/*.json` | 9 workflows modulares + API Gateway (IDs fijos), generados por `scripts/gen_workflows.py` |
+| `code/*.js` | Fuente única del código de los Code nodes (Provider Manager, agregación del Council, compuerta del juez) |
+| `db/init/02_mc_api.sql` | Tablas `mc_jobs`, `mc_evaluations`, `mc_error_log` |
+| `prompts_default/` | Prompts de respaldo; si existe `prompts/<nombre>.md` en tu proyecto, el generador lo usa |
+| `frontend/index.html` | Interfaz local (abrir en el navegador) |
+| `tests/` | Pruebas de lógica ejecutables + scripts E2E + generador del informe |
+| `docs/` | `ARCHITECTURE.md`, `VALIDATION_REPORT.md` |
 
-La API interna (`:8081`) **no se publica** al host: solo es alcanzable por n8n dentro de la red Docker.
+## Puesta en marcha (Windows + Docker Desktop) — SIN VERIFICAR en una instancia real
+1. Copia `.env.example` a `.env` y rellena tus claves (nunca subas `.env`). Pasa esas variables al servicio `n8n` en `docker-compose.yml` y liga el puerto como `127.0.0.1:5678:5678`.
+2. `docker compose up -d`. Si la BD ya existía, ejecuta `db/init/02_mc_api.sql` y `db/init/03_mc_provider_state.sql` con `psql`.
+3. En n8n crea una credencial Postgres llamada exactamente **Postgres (multiagent)** (el ID lo asigna n8n; el script lo resuelve).
+4. Desde Git Bash/WSL: `./scripts/import_workflows.sh`, luego `docker compose restart n8n`.
+5. Sirve el frontend: `python -m http.server 8080 -d frontend` y abre `http://localhost:8080`.
 
-## Recuperación
-- Automática: el workflow *Execution Recovery* corre cada 2 min y retoma trabajos `queued/processing/interrupted` sin lease vigente y con `RECOVERY_STALE_SEC` de inactividad.
-- Manual: `curl -X POST "http://127.0.0.1:8080/recover?id=<uuid>"`. Un trabajo `failed` (todos los proveedores fallaron) se retoma así, tras el enfriamiento del circuit breaker; no repite etapas ya completadas.
-- Tras reiniciar Docker: nada que hacer; el estado está en PostgreSQL.
+**Recuperación**: `POST /webhook/recover` fuerza la búsqueda de trabajos interrumpidos; el reanudado automático corre cada 2 min y respeta el lease de 10 min.
+
+## API (base `http://localhost:5678/webhook`)
+| Método y ruta | Respuesta |
+|---|---|
+| `POST /jobs` `{"request":"..."}` (cabecera opcional `Idempotency-Key`) | `202 {execution_id, status_url}`; `200 duplicate:true` si ya existe |
+| `GET /jobs/status?id=<uuid>` | estado, etapa, proveedores usados, completitud de la auditoría (404 si no existe) |
+| `GET /jobs/result?id=<uuid>` | `200` con veredicto y solución; `202` si aún no termina |
+| `GET /jobs` | últimos 50 trabajos |
+| `GET /health` | `{status, db, pending_jobs}` |
+| `POST /recover` | fuerza la búsqueda de trabajos interrumpidos |
+
+Se usa `?id=` en lugar de `/jobs/{id}` porque n8n antepone el `webhookId` a las rutas con parámetros; si necesitas la forma `/jobs/{id}` exacta, ponla con un proxy inverso.
 
 ## Pruebas
 ```
-npm install                       # solo la primera vez (instala pg)
-node tests/run_all.js             # motor, gateway y (si hay PostgreSQL local) pruebas contra PostgreSQL real
-tests/e2e/t01_normal.sh  …        # E2E reales con Docker y tus claves (Git Bash/WSL)
+node tests/logic.test.js      # 16 pruebas de lógica con proveedores simulados
+python3 scripts/validate_workflows.py
+tests/e2e/t01_normal.sh ...   # requieren stack real y API keys
+node tests/make_report.js     # regenera docs/VALIDATION_REPORT.md
 ```
-`TEST_DATABASE_URL` apunta las pruebas de PostgreSQL a otra base (por defecto `postgres://n8n:pw@127.0.0.1:5432/n8n`); se **truncan** las tablas del esquema: usa una base de pruebas.
-
-## Estructura
-`src/` motor · `frontend/` gateway y UI · `workflows/` 9 workflows n8n (generados por `scripts/gen_workflows.py`) · `db/init/` SQL · `schemas/` `prompts/` `config/` · `tests/` · `docs/`.
+Consulta `docs/VALIDATION_REPORT.md` para ver qué está probado y qué sigue pendiente.

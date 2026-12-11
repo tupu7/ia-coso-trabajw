@@ -1,115 +1,66 @@
 {
   "id": "mcMainOrch0001",
   "name": "MC - Main Orchestrator",
-  "active": true,
+  "active": false,
   "nodes": [
     {
       "id": "main-01",
-      "name": "Webhook mc-run",
-      "type": "n8n-nodes-base.webhook",
-      "typeVersion": 2,
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
       "position": [
-        260,
+        240,
         0
       ],
       "parameters": {
-        "httpMethod": "POST",
-        "path": "mc-run",
-        "responseMode": "onReceived",
-        "options": {}
-      },
-      "webhookId": "mc-run-0001-0000-0000-000000000001"
+        "inputSource": "passthrough"
+      }
     },
     {
       "id": "main-02",
-      "name": "Init",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
+      "name": "Acquire lease + load state",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
       "position": [
-        520,
+        480,
         0
       ],
       "parameters": {
-        "mode": "runOnceForAllItems",
-        "language": "javaScript",
-        "jsCode": "const b = $input.first().json.body || {};\nconst id = String(b.execution_id || '');\nif (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Error('execution_id inválido');\nreturn [{ json: { execution_id: id, owner: 'n8n-' + $execution.id } }];"
+        "operation": "executeQuery",
+        "query": "UPDATE mc_jobs SET lease_owner = $2, lease_until = now() + interval '10 minutes', status = 'processing', updated_at = now() WHERE execution_id::text = $1 AND status <> 'done' AND status <> 'failed' AND (lease_until IS NULL OR lease_until < now() OR lease_owner = $2) RETURNING execution_id, state, retry_count",
+        "options": {
+          "queryReplacement": "={{ [ String($('When called').first().json.execution_id), String($execution.id) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
       }
     },
     {
       "id": "main-03",
-      "name": "Lease + next stage",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
-      "position": [
-        780,
-        0
-      ],
-      "parameters": {
-        "method": "POST",
-        "url": "=http://gateway:8081/internal/executions/{{ $('Init').first().json.execution_id }}/next",
-        "options": {
-          "timeout": 30000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ owner: $('Init').first().json.owner }) }}"
-      }
-    },
-    {
-      "id": "main-04",
-      "name": "Has lease?",
-      "type": "n8n-nodes-base.if",
-      "typeVersion": 2,
-      "position": [
-        1040,
-        0
-      ],
-      "parameters": {
-        "conditions": {
-          "options": {
-            "caseSensitive": true,
-            "typeValidation": "loose",
-            "version": 2
-          },
-          "combinator": "and",
-          "conditions": [
-            {
-              "id": "c1",
-              "leftValue": "={{ $json.lease }}",
-              "rightValue": true,
-              "operator": {
-                "type": "boolean",
-                "operation": "true",
-                "singleValue": true
-              }
-            }
-          ]
-        },
-        "options": {}
-      }
-    },
-    {
-      "id": "main-05",
-      "name": "Stage input",
+      "name": "Router (next pending stage)",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1300,
+        720,
         0
       ],
       "parameters": {
         "mode": "runOnceForAllItems",
         "language": "javaScript",
-        "jsCode": "const i = $('Init').first().json;\nreturn [{ json: { execution_id: i.execution_id, owner: i.owner, next_stage: $input.first().json.next_stage } }];"
+        "jsCode": "const row = $input.first().json; const done = (row.state && row.state.stages_done) || [];\nconst order = ['prompt_engineer','executor','refiner','council','judge'];\nconst next = order.find((s) => !done.includes(s)) || 'done';\nreturn [{ json: { execution_id: String(row.execution_id), next_stage: next } }];"
       }
     },
     {
-      "id": "main-06",
+      "id": "main-04",
       "name": "Switch stage",
       "type": "n8n-nodes-base.switch",
       "typeVersion": 3,
       "position": [
-        1560,
+        960,
         0
       ],
       "parameters": {
@@ -125,7 +76,6 @@
                 "combinator": "and",
                 "conditions": [
                   {
-                    "id": "s0",
                     "leftValue": "={{ $json.next_stage }}",
                     "rightValue": "prompt_engineer",
                     "operator": {
@@ -148,7 +98,6 @@
                 "combinator": "and",
                 "conditions": [
                   {
-                    "id": "s1",
                     "leftValue": "={{ $json.next_stage }}",
                     "rightValue": "executor",
                     "operator": {
@@ -171,7 +120,6 @@
                 "combinator": "and",
                 "conditions": [
                   {
-                    "id": "s2",
                     "leftValue": "={{ $json.next_stage }}",
                     "rightValue": "refiner",
                     "operator": {
@@ -194,7 +142,6 @@
                 "combinator": "and",
                 "conditions": [
                   {
-                    "id": "s3",
                     "leftValue": "={{ $json.next_stage }}",
                     "rightValue": "council",
                     "operator": {
@@ -217,9 +164,8 @@
                 "combinator": "and",
                 "conditions": [
                   {
-                    "id": "s4",
                     "leftValue": "={{ $json.next_stage }}",
-                    "rightValue": "final_judge",
+                    "rightValue": "judge",
                     "operator": {
                       "type": "string",
                       "operation": "equals"
@@ -228,7 +174,7 @@
                 ]
               },
               "renameOutput": true,
-              "outputKey": "final_judge"
+              "outputKey": "judge"
             }
           ]
         },
@@ -236,33 +182,36 @@
       }
     },
     {
-      "id": "main-07",
-      "name": "Report stage failure",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "id": "main-05",
+      "name": "Mark stage failed",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
       "position": [
-        1820,
+        1200,
         420
       ],
       "parameters": {
-        "method": "POST",
-        "url": "=http://gateway:8081/internal/executions/{{ $('Init').first().json.execution_id }}/stage-failed",
+        "operation": "executeQuery",
+        "query": "UPDATE mc_jobs SET status = CASE WHEN retry_count + 1 >= 5 THEN 'failed' ELSE 'failed_stage' END, retry_count = retry_count + 1, last_error = left($2, 2000), lease_until = NULL, updated_at = now() WHERE execution_id::text = $1",
         "options": {
-          "timeout": 30000
-        },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ owner: $('Init').first().json.owner, error: JSON.stringify($json.error || $json).slice(0, 500) }) }}"
+          "queryReplacement": "={{ [ $('Router (next pending stage)').first().json.execution_id, JSON.stringify($json.error || $json).slice(0, 2000) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
       }
     },
     {
-      "id": "main-08",
+      "id": "main-06",
       "name": "Run prompt_engineer",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.1,
       "position": [
-        2080,
-        -240
+        720,
+        -220
       ],
       "parameters": {
         "source": "database",
@@ -278,13 +227,13 @@
       "onError": "continueErrorOutput"
     },
     {
-      "id": "main-09",
+      "id": "main-07",
       "name": "Run executor",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.1,
       "position": [
-        2340,
-        -120
+        720,
+        -110
       ],
       "parameters": {
         "source": "database",
@@ -300,12 +249,12 @@
       "onError": "continueErrorOutput"
     },
     {
-      "id": "main-10",
+      "id": "main-08",
       "name": "Run refiner",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.1,
       "position": [
-        2600,
+        720,
         0
       ],
       "parameters": {
@@ -322,13 +271,13 @@
       "onError": "continueErrorOutput"
     },
     {
-      "id": "main-11",
+      "id": "main-09",
       "name": "Run council",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.1,
       "position": [
-        2860,
-        120
+        720,
+        110
       ],
       "parameters": {
         "source": "database",
@@ -344,13 +293,13 @@
       "onError": "continueErrorOutput"
     },
     {
-      "id": "main-12",
-      "name": "Run final_judge",
+      "id": "main-10",
+      "name": "Run judge",
       "type": "n8n-nodes-base.executeWorkflow",
       "typeVersion": 1.1,
       "position": [
-        3120,
-        240
+        720,
+        220
       ],
       "parameters": {
         "source": "database",
@@ -367,51 +316,29 @@
     }
   ],
   "connections": {
-    "Webhook mc-run": {
+    "When called": {
       "main": [
         [
           {
-            "node": "Init",
+            "node": "Acquire lease + load state",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Init": {
+    "Acquire lease + load state": {
       "main": [
         [
           {
-            "node": "Lease + next stage",
+            "node": "Router (next pending stage)",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Lease + next stage": {
-      "main": [
-        [
-          {
-            "node": "Has lease?",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Has lease?": {
-      "main": [
-        [
-          {
-            "node": "Stage input",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Stage input": {
+    "Router (next pending stage)": {
       "main": [
         [
           {
@@ -454,7 +381,7 @@
         ],
         [
           {
-            "node": "Run final_judge",
+            "node": "Run judge",
             "type": "main",
             "index": 0
           }
@@ -465,14 +392,14 @@
       "main": [
         [
           {
-            "node": "Lease + next stage",
+            "node": "Acquire lease + load state",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Report stage failure",
+            "node": "Mark stage failed",
             "type": "main",
             "index": 0
           }
@@ -483,14 +410,14 @@
       "main": [
         [
           {
-            "node": "Lease + next stage",
+            "node": "Acquire lease + load state",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Report stage failure",
+            "node": "Mark stage failed",
             "type": "main",
             "index": 0
           }
@@ -501,14 +428,14 @@
       "main": [
         [
           {
-            "node": "Lease + next stage",
+            "node": "Acquire lease + load state",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Report stage failure",
+            "node": "Mark stage failed",
             "type": "main",
             "index": 0
           }
@@ -519,32 +446,26 @@
       "main": [
         [
           {
-            "node": "Lease + next stage",
+            "node": "Acquire lease + load state",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Report stage failure",
+            "node": "Mark stage failed",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Run final_judge": {
+    "Run judge": {
       "main": [
+        [],
         [
           {
-            "node": "Lease + next stage",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Report stage failure",
+            "node": "Mark stage failed",
             "type": "main",
             "index": 0
           }
@@ -557,6 +478,6 @@
     "timezone": "UTC",
     "errorWorkflow": "mcErrorHandler1"
   },
-  "pinData": {},
-  "tags": []
+  "tags": [],
+  "pinData": {}
 }

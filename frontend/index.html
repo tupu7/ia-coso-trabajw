@@ -4,38 +4,33 @@
 :root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--bd:#d9d9d9;--ac:#2f5bea;--ok:#1a7f37;--bad:#c62828;--warn:#9a6700}
 @media(prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--mut:#9a9a9a;--bd:#333;--ac:#7c9cff;--ok:#56d364;--bad:#ff6b6b;--warn:#e3b341}}
 body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:860px;margin:0 auto;padding:16px}
-textarea{width:100%;box-sizing:border-box;background:transparent;color:inherit;border:1px solid var(--bd);border-radius:8px;padding:10px;font:inherit}
-button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:default}button.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}
+textarea,input{width:100%;box-sizing:border-box;background:transparent;color:inherit;border:1px solid var(--bd);border-radius:8px;padding:10px;font:inherit}
+button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;cursor:pointer}button.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}
 .card{border:1px solid var(--bd);border-radius:10px;padding:12px;margin:12px 0}.mut{color:var(--mut);font-size:13px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 pre{white-space:pre-wrap;word-break:break-word;background:rgba(127,127,127,.1);padding:10px;border-radius:8px;overflow-x:auto}
-.tag{padding:2px 8px;border-radius:99px;border:1px solid var(--bd);font-size:12px}.APPROVED,.completed{color:var(--ok)}.REJECTED,.failed{color:var(--bad)}.APPROVED_WITH_RESERVATIONS,.INSUFFICIENT_EVIDENCE,.interrupted{color:var(--warn)}
+.tag{padding:2px 8px;border-radius:99px;border:1px solid var(--bd);font-size:12px}.APPROVED{color:var(--ok)}.REJECTED,.failed{color:var(--bad)}.APPROVED_WITH_RESERVATIONS,.INSUFFICIENT_EVIDENCE,.failed_stage{color:var(--warn)}
 </style></head><body>
 <h1>Multiagent Council</h1>
-<div class="card"><label class="mut" for="req">Petición</label><textarea id="req" rows="6" placeholder="Describe la tarea…"></textarea>
-<div class="row" style="margin-top:8px"><button id="send">Enviar trabajo</button><button class="sec" id="again" disabled>Repetir la misma petición</button><button class="sec" id="hist">Historial</button><span id="msg" class="mut"></span></div></div>
+<label class="mut">URL base de n8n (webhooks)</label><input id="base" value="http://localhost:5678/webhook">
+<div class="card"><label class="mut">Petición</label><textarea id="req" rows="6" placeholder="Describe la tarea…"></textarea>
+<div class="row" style="margin-top:8px"><button id="send">Enviar trabajo</button><button class="sec" id="hist">Historial</button><span id="msg" class="mut"></span></div></div>
 <div id="out"></div>
 <script>
-const $=id=>document.getElementById(id);let timer=null,pendingKey=null,lastText='';
-const newKey=()=>(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2));
-const j=async(p,o)=>{const r=await fetch(p,o);let b=null;try{b=await r.json()}catch{}return{status:r.status,body:b}};
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-// Cada envío intencional usa una Idempotency-Key NUEVA; solo se reutiliza si el envío anterior falló por red (reintento seguro).
-async function submit(text){if(!text)return;if(!pendingKey)pendingKey=newKey();$('send').disabled=$('again').disabled=true;$('msg').textContent='Enviando…';
- try{const r=await j('/jobs',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':pendingKey},body:JSON.stringify({request:text})});
-  if(!r.body||!r.body.execution_id){$('msg').textContent='Error: '+(r.body?.error||r.status);return}
-  pendingKey=null;lastText=text;$('msg').textContent=(r.body.duplicate?'Duplicado detectado, se reutiliza ':'Trabajo creado ')+r.body.execution_id;watch(r.body.execution_id)}
- catch(e){$('msg').textContent='Sin conexión; puedes reintentar sin duplicar el trabajo ('+e.message+')'}
- finally{$('send').disabled=false;$('again').disabled=!lastText}}
-$('send').onclick=()=>submit($('req').value.trim());
-$('again').onclick=()=>{pendingKey=newKey();submit(lastText)};
-function watch(id){clearInterval(timer);const tick=async()=>{const s=await j('/jobs/status?id='+id);if(!s.body||!s.body.execution_id)return;const b=s.body;
- let h=`<div class="card"><div class="row"><b>${esc(id)}</b><span class="tag ${esc(b.status)}">${esc(b.status)}</span><span class="mut">etapa: ${esc(b.current_stage)}</span></div>`;
- if(b.status==='completed'){clearInterval(timer);const r=await j('/jobs/result?id='+id);const f=r.body?.final_result||{};
-  h+=`<p><span class="tag ${esc(f.final_verdict)}">${esc(f.final_verdict)}</span> puntuación ${esc(f.final_score)} · auditoría ${esc(b.audit_completeness)}</p><p>${esc(f.executive_summary)}</p><h3>Solución</h3><pre>${esc(f.final_solution)}</pre>`+
-  ['confirmed_errors','unresolved_issues','recommended_actions','gate_notes'].map(k=>(f[k]&&f[k].length)?`<h3>${k}</h3><pre>${esc(JSON.stringify(f[k],null,2))}</pre>`:'').join('')}
- else if(b.status==='failed'){clearInterval(timer);h+=`<p class="failed">${esc(b.last_error?.message||'Falló')}</p><button class="sec" id="rec">Reintentar recuperación</button>`}
- else if(b.status==='interrupted'||b.status==='queued'){h+=`<p class="mut">En espera de que el módulo de recuperación o n8n lo retome…</p>`}
- $('out').innerHTML=h+'</div>';const rec=$('rec');if(rec)rec.onclick=async()=>{await j('/recover?id='+id,{method:'POST'});watch(id)}};tick();timer=setInterval(tick,4000)}
+const $=id=>document.getElementById(id),base=()=>$('base').value.replace(/\/$/,'');let timer=null;
+const j=async(p,o)=>{const r=await fetch(base()+p,o);let b=null;try{b=await r.json()}catch{}return{status:r.status,body:b}};
+const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+$('send').onclick=async()=>{const request=$('req').value.trim();if(!request)return;$('msg').textContent='Enviando…';
+ try{const r=await j('/jobs',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2))},body:JSON.stringify({request})});
+ if(!r.body||!r.body.execution_id){$('msg').textContent='Error: '+(r.body?.error||r.status);return}
+ $('msg').textContent=(r.body.duplicate?'Clave de idempotencia repetida, se reutiliza el trabajo ':'Trabajo creado ')+r.body.execution_id;watch(r.body.execution_id)}catch(e){$('msg').textContent='No se pudo conectar: '+e.message}};
+function watch(id){clearInterval(timer);const tick=async()=>{const s=await j('/jobs/status?id='+id);if(!s.body)return;
+ let h=`<div class="card"><div class="row"><b>${esc(id)}</b><span class="tag ${esc(s.body.status)}">${esc(s.body.status)}</span><span class="mut">etapa: ${esc(s.body.current_stage)}</span></div>`;
+ if(s.body.status==='done'){clearInterval(timer);const r=await j('/jobs/result?id='+id);const f=r.body?.final_result||{};
+  h+=`<p><span class="tag ${esc(f.final_verdict)}">${esc(f.final_verdict)}</span> puntuación ${esc(f.final_score)} · auditoría ${esc(f.audit_completeness)}</p><p>${esc(f.executive_summary)}</p><h3>Solución</h3><pre>${esc(f.final_solution)}</pre>`+
+  ['confirmed_errors','unresolved_issues','recommended_actions'].map(k=>(f[k]&&f[k].length)?`<h3>${k}</h3><pre>${esc(JSON.stringify(f[k],null,2))}</pre>`:'').join('')+(f.gate_notes?.length?`<p class="mut">Compuerta: ${esc(f.gate_notes.join('; '))}</p>`:'')}
+ else if(s.body.status==='failed'){clearInterval(timer);h+=`<p class="failed">${esc(s.body.last_error)}</p>`}
+ else if(s.body.status==='failed_stage'){h+=`<p class="mut">Una etapa falló; el módulo de recuperación la reintentará (intento ${esc(s.body.retry_count)}).</p>`}
+ $('out').innerHTML=h+'</div>'};tick();timer=setInterval(tick,4000)}
 $('hist').onclick=async()=>{const r=await j('/jobs');$('out').innerHTML=(r.body?.jobs||[]).map(x=>`<div class="card row"><span class="tag ${esc(x.status)}">${esc(x.status)}</span><span style="flex:1">${esc(x.request)}</span><button class="sec" data-id="${esc(x.execution_id)}">Abrir</button></div>`).join('')||'<p class="mut">Sin trabajos.</p>';
  $('out').querySelectorAll('button[data-id]').forEach(b=>b.onclick=()=>watch(b.dataset.id))};
 </script></body></html>

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Mata n8n a mitad de la ejecución; la recuperación (cada 2 min) debe terminarla sin repetir etapas.
+# Interrumpe n8n a mitad de la ejecución y comprueba que el módulo de recuperación la termina.
 . "$(dirname "$0")/common.sh"
-id=$(post "Diseña un esquema SQL para una biblioteca con 5 tablas. T9 $(date +%s)" | jget execution_id); sleep 20
-docker compose kill n8n && docker compose up -d n8n; sleep 40
-if wait_done "$id" 120; then report T9 PASS "$(status "$id")"; else report T9 FAIL "$(status "$id")"; fi
+id=$(post "Diseña un esquema SQL para una biblioteca con 5 tablas. T9 $(date +%s)" | jget execution_id); sleep 15
+docker compose kill n8n && docker compose up -d n8n; sleep 30
+if wait_done "$id" 200; then s=$(status "$id"); report T9 PASS "$s"; else report T9 FAIL "$(status "$id")"; fi

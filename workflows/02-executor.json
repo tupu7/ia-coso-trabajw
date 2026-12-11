@@ -9,7 +9,7 @@
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.1,
       "position": [
-        260,
+        240,
         0
       ],
       "parameters": {
@@ -18,22 +18,99 @@
     },
     {
       "id": "ex-02",
-      "name": "Run stage executor (src/ engine)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "Load state",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
       "position": [
-        520,
+        480,
         0
       ],
       "parameters": {
-        "method": "POST",
-        "url": "http://gateway:8081/internal/stages/executor",
+        "operation": "executeQuery",
+        "query": "SELECT execution_id, state FROM mc_jobs WHERE execution_id::text = $1",
         "options": {
-          "timeout": 1800000
+          "queryReplacement": "={{ [ String($json.execution_id) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    },
+    {
+      "id": "ex-03",
+      "name": "Build request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const row = $input.first().json; const st = row.state || {};\nconst system = \"Eres un Ingeniero Senior de resolución de problemas, desarrollo técnico y arquitectura. Resuelve la tarea definida en la especificación.\\n- Sigue la especificación y conserva el objetivo original; cumple todas las restricciones.\\n- No inventes APIs, funciones, bibliotecas, resultados de pruebas ni capacidades. Diferencia hechos de hipótesis.\\n- Si algo es imposible o contradictorio, explícalo. No elimines requisitos difíciles.\\n- Entrega una solución completa, explica decisiones técnicas y compárala con cada criterio de aceptación.\\n- No afirmes haber ejecutado pruebas que no realizaste.\\nDevuelve exclusivamente JSON válido:\\n{\\\"solution\\\":\\\"\\\",\\\"implementation_details\\\":[],\\\"technical_decisions\\\":[],\\\"assumptions\\\":[],\\\"limitations\\\":[],\\\"self_review\\\":{\\\"requirements_met\\\":[],\\\"requirements_not_met\\\":[],\\\"potential_errors\\\":[]}}\";\nconst sections = { original_request: st.original_request, specification: st.spec };\nreturn [{ json: { chain: [\"groq\", \"ollama\", \"google\"], system, sections, required: [\"solution\", \"self_review\"], passthrough: { execution_id: String(row.execution_id), stage: 'executor' } } }];"
+      }
+    },
+    {
+      "id": "ex-04",
+      "name": "Provider Fallback Manager",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcProviderMgr01",
+          "mode": "id"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ execution_id: $json.execution_id, owner: $json.owner }) }}"
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "ex-05",
+      "name": "Validate & patch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const r = $input.first().json;\nif (!r.ok) throw new Error('Etapa executor falló en todos los proveedores: ' + JSON.stringify(r.errors).slice(0, 800));\nconst o = r.parsed;\nreturn [{ json: { execution_id: r.execution_id, patch: { executor: o }, provider: { executor: r.provider } } }];"
+      }
+    },
+    {
+      "id": "ex-06",
+      "name": "Persist stage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE mc_jobs SET state = jsonb_set(jsonb_set(state || $2::jsonb, '{provider_used}', COALESCE(state->'provider_used','{}'::jsonb) || $4::jsonb), '{stages_done}', COALESCE(state->'stages_done','[]'::jsonb) || to_jsonb($3::text)), current_stage = $3::text, updated_at = now() WHERE execution_id::text = $1 RETURNING execution_id",
+        "options": {
+          "queryReplacement": "={{ [ $json.execution_id, JSON.stringify($json.patch), 'executor', JSON.stringify($json.provider) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
       }
     }
   ],
@@ -42,7 +119,51 @@
       "main": [
         [
           {
-            "node": "Run stage executor (src/ engine)",
+            "node": "Load state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load state": {
+      "main": [
+        [
+          {
+            "node": "Build request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build request": {
+      "main": [
+        [
+          {
+            "node": "Provider Fallback Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Provider Fallback Manager": {
+      "main": [
+        [
+          {
+            "node": "Validate & patch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & patch": {
+      "main": [
+        [
+          {
+            "node": "Persist stage",
             "type": "main",
             "index": 0
           }
@@ -55,6 +176,6 @@
     "timezone": "UTC",
     "errorWorkflow": "mcErrorHandler1"
   },
-  "pinData": {},
-  "tags": []
+  "tags": [],
+  "pinData": {}
 }

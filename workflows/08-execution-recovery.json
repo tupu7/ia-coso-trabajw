@@ -9,7 +9,7 @@
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
-        260,
+        240,
         0
       ],
       "parameters": {
@@ -25,56 +25,67 @@
     },
     {
       "id": "rc-02",
-      "name": "Find interrupted executions",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "Manual / webhook trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
       "position": [
-        520,
-        0
+        480,
+        200
       ],
       "parameters": {
-        "method": "GET",
-        "url": "http://gateway:8081/internal/interrupted",
+        "httpMethod": "POST",
+        "path": "recover",
+        "responseMode": "lastNode",
         "options": {
-          "timeout": 15000
+          "allowedOrigins": "http://localhost:8080,http://127.0.0.1:8080"
         }
-      }
+      },
+      "webhookId": "mc-recover-0001"
     },
     {
       "id": "rc-03",
-      "name": "One item per execution",
-      "type": "n8n-nodes-base.code",
-      "typeVersion": 2,
+      "name": "Find interrupted jobs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
       "position": [
-        780,
+        720,
         0
       ],
       "parameters": {
-        "mode": "runOnceForAllItems",
-        "language": "javaScript",
-        "jsCode": "return ($input.first().json.executions || []).map((e) => ({ json: { execution_id: e.execution_id } }));"
-      }
+        "operation": "executeQuery",
+        "query": "SELECT execution_id FROM mc_jobs WHERE status IN ('processing','failed_stage') AND (lease_until IS NULL OR lease_until < now()) AND updated_at < now() - interval '2 minutes' AND retry_count < 5 ORDER BY created_at LIMIT 5",
+        "options": {
+          "queryReplacement": ""
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      },
+      "alwaysOutputData": false
     },
     {
       "id": "rc-04",
-      "name": "Resume via Main Orchestrator",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "Resume orchestrator",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
       "position": [
-        1040,
+        960,
         0
       ],
       "parameters": {
-        "method": "POST",
-        "url": "http://127.0.0.1:5678/webhook/mc-run",
-        "options": {
-          "timeout": 15000
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcMainOrch0001",
+          "mode": "id"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ execution_id: $json.execution_id }) }}"
-      },
-      "onError": "continueRegularOutput"
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      }
     }
   ],
   "connections": {
@@ -82,29 +93,29 @@
       "main": [
         [
           {
-            "node": "Find interrupted executions",
+            "node": "Find interrupted jobs",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Find interrupted executions": {
+    "Manual / webhook trigger": {
       "main": [
         [
           {
-            "node": "One item per execution",
+            "node": "Find interrupted jobs",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "One item per execution": {
+    "Find interrupted jobs": {
       "main": [
         [
           {
-            "node": "Resume via Main Orchestrator",
+            "node": "Resume orchestrator",
             "type": "main",
             "index": 0
           }
@@ -117,6 +128,6 @@
     "timezone": "UTC",
     "errorWorkflow": "mcErrorHandler1"
   },
-  "pinData": {},
-  "tags": []
+  "tags": [],
+  "pinData": {}
 }

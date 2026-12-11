@@ -9,7 +9,7 @@
       "type": "n8n-nodes-base.executeWorkflowTrigger",
       "typeVersion": 1.1,
       "position": [
-        260,
+        240,
         0
       ],
       "parameters": {
@@ -18,22 +18,99 @@
     },
     {
       "id": "pe-02",
-      "name": "Run stage prompt_engineer (src/ engine)",
-      "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.2,
+      "name": "Load state",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
       "position": [
-        520,
+        480,
         0
       ],
       "parameters": {
-        "method": "POST",
-        "url": "http://gateway:8081/internal/stages/prompt_engineer",
+        "operation": "executeQuery",
+        "query": "SELECT execution_id, state FROM mc_jobs WHERE execution_id::text = $1",
         "options": {
-          "timeout": 1800000
+          "queryReplacement": "={{ [ String($json.execution_id) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    },
+    {
+      "id": "pe-03",
+      "name": "Build request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const row = $input.first().json; const st = row.state || {};\nconst system = \"Eres un Arquitecto Senior de Sistemas, Analista de Requisitos y Especialista en Ingeniería de Prompts. Transforma la petición original del usuario en una especificación técnica clara, verificable y ejecutable por otro modelo.\\n- Identifica objetivo y resultados esperados; extrae requisitos funcionales y no funcionales.\\n- Conserva las restricciones explícitas (presupuesto, tecnologías, entorno, formato).\\n- Define criterios de aceptación verificables; señala ambigüedades, dependencias y contradicciones.\\n- No inventes requisitos. Declara suposiciones razonables; indica claramente la información esencial que falte.\\n- No ejecutes la tarea original.\\nDevuelve exclusivamente JSON válido:\\n{\\\"objective\\\":\\\"\\\",\\\"optimized_prompt\\\":\\\"\\\",\\\"functional_requirements\\\":[],\\\"non_functional_requirements\\\":[],\\\"constraints\\\":[],\\\"acceptance_criteria\\\":[],\\\"assumptions\\\":[],\\\"missing_information\\\":[]}\";\nconst sections = { original_request: st.original_request };\nreturn [{ json: { chain: [\"google\", \"groq\"], system, sections, required: [\"objective\", \"optimized_prompt\", \"constraints\", \"acceptance_criteria\", \"assumptions\", \"missing_information\"], passthrough: { execution_id: String(row.execution_id), stage: 'prompt_engineer' } } }];"
+      }
+    },
+    {
+      "id": "pe-04",
+      "name": "Provider Fallback Manager",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcProviderMgr01",
+          "mode": "id"
         },
-        "sendBody": true,
-        "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify({ execution_id: $json.execution_id, owner: $json.owner }) }}"
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "pe-05",
+      "name": "Validate & patch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const r = $input.first().json;\nif (!r.ok) throw new Error('Etapa prompt_engineer falló en todos los proveedores: ' + JSON.stringify(r.errors).slice(0, 800));\nconst o = r.parsed;\nreturn [{ json: { execution_id: r.execution_id, patch: { spec: o }, provider: { prompt_engineer: r.provider } } }];"
+      }
+    },
+    {
+      "id": "pe-06",
+      "name": "Persist stage",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE mc_jobs SET state = jsonb_set(jsonb_set(state || $2::jsonb, '{provider_used}', COALESCE(state->'provider_used','{}'::jsonb) || $4::jsonb), '{stages_done}', COALESCE(state->'stages_done','[]'::jsonb) || to_jsonb($3::text)), current_stage = $3::text, updated_at = now() WHERE execution_id::text = $1 RETURNING execution_id",
+        "options": {
+          "queryReplacement": "={{ [ $json.execution_id, JSON.stringify($json.patch), 'prompt_engineer', JSON.stringify($json.provider) ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
       }
     }
   ],
@@ -42,7 +119,51 @@
       "main": [
         [
           {
-            "node": "Run stage prompt_engineer (src/ engine)",
+            "node": "Load state",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load state": {
+      "main": [
+        [
+          {
+            "node": "Build request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build request": {
+      "main": [
+        [
+          {
+            "node": "Provider Fallback Manager",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Provider Fallback Manager": {
+      "main": [
+        [
+          {
+            "node": "Validate & patch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & patch": {
+      "main": [
+        [
+          {
+            "node": "Persist stage",
             "type": "main",
             "index": 0
           }
@@ -55,6 +176,6 @@
     "timezone": "UTC",
     "errorWorkflow": "mcErrorHandler1"
   },
-  "pinData": {},
-  "tags": []
+  "tags": [],
+  "pinData": {}
 }

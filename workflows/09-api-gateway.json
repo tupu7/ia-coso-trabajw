@@ -1,0 +1,642 @@
+{
+  "id": "mcApiGateway001",
+  "name": "MC - API Gateway",
+  "active": true,
+  "nodes": [
+    {
+      "id": "api-01",
+      "name": "POST /jobs",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        -300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jobs",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "http://localhost:8080,http://127.0.0.1:8080"
+        }
+      },
+      "webhookId": "mc-api-post-jobs"
+    },
+    {
+      "id": "api-02",
+      "name": "Validate request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        -300
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const j = $input.first().json; const b = j.body || {};\nconst text = typeof b.request === 'string' ? b.request.trim() : '';\nif (!text || text.length > 50000) return [{ json: { valid: false, error: 'Campo \"request\" obligatorio (1-50000 caracteres).' } }];\nconst key = (j.headers && (j.headers['idempotency-key'] || j.headers['Idempotency-Key'])) || null;\nreturn [{ json: { valid: true, request: text, idem: key } }];"
+      }
+    },
+    {
+      "id": "api-03",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        720,
+        -300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "api-04",
+      "name": "400 Bad request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        -180
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { error: $json.error } }}",
+        "options": {
+          "responseCode": "400"
+        }
+      }
+    },
+    {
+      "id": "api-05",
+      "name": "Create job (idempotent)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1200,
+        -300
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO mc_jobs (idempotency_key, original_request, state) VALUES (COALESCE($1::text, md5($2::text)), $2::text, jsonb_build_object('original_request', $2::text, 'stages_done', '[]'::jsonb)) ON CONFLICT (idempotency_key) DO UPDATE SET updated_at = mc_jobs.updated_at RETURNING execution_id, status, (xmax = 0) AS created",
+        "options": {
+          "queryReplacement": "={{ [ $json.idem, $json.request ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      }
+    },
+    {
+      "id": "api-06",
+      "name": "Newly created?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -300
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "leftValue": "={{ $json.created }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "api-07",
+      "name": "202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        -400
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { execution_id: $json.execution_id, status: 'processing', status_url: '/webhook/jobs/status?id=' + $json.execution_id } }}",
+        "options": {
+          "responseCode": "202"
+        }
+      }
+    },
+    {
+      "id": "api-08",
+      "name": "200 Duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        -200
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { execution_id: $json.execution_id, status: $json.status, duplicate: true, status_url: '/webhook/jobs/status?id=' + $json.execution_id } }}",
+        "options": {
+          "responseCode": "200"
+        }
+      }
+    },
+    {
+      "id": "api-09",
+      "name": "Start orchestrator (async)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.1,
+      "position": [
+        2160,
+        -400
+      ],
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "mcMainOrch0001",
+          "mode": "id"
+        },
+        "options": {
+          "waitForSubWorkflow": false
+        }
+      }
+    },
+    {
+      "id": "api-10",
+      "name": "GET /jobs/status",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        100
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "jobs/status",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "http://localhost:8080,http://127.0.0.1:8080"
+        }
+      },
+      "webhookId": "mc-api-get-job"
+    },
+    {
+      "id": "api-11",
+      "name": "Job status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        2640,
+        100
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution_id, status, current_stage, final_verdict, retry_count, last_error, created_at, updated_at, state->'stages_done' AS stages_done, state->'provider_used' AS provider_used, state->'council'->>'audit_completeness' AS audit_completeness FROM mc_jobs WHERE execution_id::text = $1",
+        "options": {
+          "queryReplacement": "={{ [ String($('GET /jobs/status').first().json.query.id || '') ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "api-12",
+      "name": "Respond status",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2880,
+        100
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json.execution_id ? $json : { error: 'not_found' } }}",
+        "options": {
+          "responseCode": "={{ $json.execution_id ? 200 : 404 }}"
+        }
+      }
+    },
+    {
+      "id": "api-13",
+      "name": "GET /jobs/result",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "jobs/result",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "http://localhost:8080,http://127.0.0.1:8080"
+        }
+      },
+      "webhookId": "mc-api-get-result"
+    },
+    {
+      "id": "api-14",
+      "name": "Job result",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        3360,
+        300
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution_id, status, final_verdict, final_result, state->'council' AS council, state->'errors' AS errors FROM mc_jobs WHERE execution_id::text = $1",
+        "options": {
+          "queryReplacement": "={{ [ String($('GET /jobs/result').first().json.query.id || '') ] }}"
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "api-15",
+      "name": "Respond result",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        3600,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ !$json.execution_id ? { error: 'not_found' } : ($json.status === 'done' ? $json : { execution_id: $json.execution_id, status: $json.status, message: 'Resultado aún no disponible' }) }}",
+        "options": {
+          "responseCode": "={{ !$json.execution_id ? 404 : ($json.status === 'done' ? 200 : 202) }}"
+        }
+      }
+    },
+    {
+      "id": "api-16",
+      "name": "GET /jobs",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        3840,
+        500
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "jobs",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "http://localhost:8080,http://127.0.0.1:8080"
+        }
+      },
+      "webhookId": "mc-api-list-jobs"
+    },
+    {
+      "id": "api-17",
+      "name": "List jobs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        4080,
+        500
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT execution_id, status, current_stage, final_verdict, left(original_request, 120) AS request, created_at FROM mc_jobs ORDER BY created_at DESC LIMIT 50",
+        "options": {
+          "queryReplacement": ""
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      },
+      "alwaysOutputData": true
+    },
+    {
+      "id": "api-18",
+      "name": "Collect",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4320,
+        500
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "return [{ json: { jobs: $input.all().map((i) => i.json).filter((j) => j.execution_id) } }];"
+      }
+    },
+    {
+      "id": "api-19",
+      "name": "Respond list",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        4560,
+        500
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "200"
+        }
+      }
+    },
+    {
+      "id": "api-20",
+      "name": "GET /health",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        4800,
+        700
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "health",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "http://localhost:8080,http://127.0.0.1:8080"
+        }
+      },
+      "webhookId": "mc-api-health"
+    },
+    {
+      "id": "api-21",
+      "name": "DB ping",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        5040,
+        700
+      ],
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT count(*) FILTER (WHERE status IN ('processing','failed_stage')) AS pending, now() AS db_time FROM mc_jobs",
+        "options": {
+          "queryReplacement": ""
+        }
+      },
+      "credentials": {
+        "postgres": {
+          "id": "mcPostgres",
+          "name": "Postgres (multiagent)"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "alwaysOutputData": true
+    },
+    {
+      "id": "api-22",
+      "name": "Respond health",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        5280,
+        700
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: $json.db_time ? 'ok' : 'degraded', db: !!$json.db_time, pending_jobs: Number($json.pending || 0) } }}",
+        "options": {
+          "responseCode": "={{ $json.db_time ? 200 : 503 }}"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "POST /jobs": {
+      "main": [
+        [
+          {
+            "node": "Validate request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate request": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Create job (idempotent)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "400 Bad request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create job (idempotent)": {
+      "main": [
+        [
+          {
+            "node": "Newly created?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Newly created?": {
+      "main": [
+        [
+          {
+            "node": "202 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "200 Duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "202 Accepted": {
+      "main": [
+        [
+          {
+            "node": "Start orchestrator (async)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /jobs/status": {
+      "main": [
+        [
+          {
+            "node": "Job status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job status": {
+      "main": [
+        [
+          {
+            "node": "Respond status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /jobs/result": {
+      "main": [
+        [
+          {
+            "node": "Job result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Job result": {
+      "main": [
+        [
+          {
+            "node": "Respond result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /jobs": {
+      "main": [
+        [
+          {
+            "node": "List jobs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List jobs": {
+      "main": [
+        [
+          {
+            "node": "Collect",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect": {
+      "main": [
+        [
+          {
+            "node": "Respond list",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "GET /health": {
+      "main": [
+        [
+          {
+            "node": "DB ping",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DB ping": {
+      "main": [
+        [
+          {
+            "node": "Respond health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "mcErrorHandler1"
+  },
+  "tags": [],
+  "pinData": {}
+}
