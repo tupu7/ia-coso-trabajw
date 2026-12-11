@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ExecutorOutput",
+  "type": "object",
+  "required": [
+    "solution",
+    "implementation_details",
+    "technical_decisions",
+    "assumptions",
+    "limitations",
+    "self_review"
+  ],
+  "properties": {
+    "solution": { "type": "string", "minLength": 1 },
+    "implementation_details": { "type": "array", "items": { "type": "string" } },
+    "technical_decisions": { "type": "array", "items": { "type": "string" } },
+    "assumptions": { "type": "array", "items": { "type": "string" } },
+    "limitations": { "type": "array", "items": { "type": "string" } },
+    "self_review": {
+      "type": "object",
+      "required": ["requirements_met", "requirements_not_met", "potential_errors"],
+      "properties": {
+        "requirements_met": { "type": "array", "items": { "type": "string" } },
+        "requirements_not_met": { "type": "array", "items": { "type": "string" } },
+        "potential_errors": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

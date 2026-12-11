@@ -1,0 +1,60 @@
+{
+  "id": "mcRefiner000001",
+  "name": "MC - Refiner",
+  "active": false,
+  "nodes": [
+    {
+      "id": "rf-01",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "rf-02",
+      "name": "Run stage refiner (src/ engine)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://gateway:8081/internal/stages/refiner",
+        "options": {
+          "timeout": 1800000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ execution_id: $json.execution_id, owner: $json.owner }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Run stage refiner (src/ engine)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "mcErrorHandler1"
+  },
+  "pinData": {},
+  "tags": []
+}

@@ -1,0 +1,60 @@
+{
+  "id": "mcPromptEng0001",
+  "name": "MC - Prompt Engineer",
+  "active": false,
+  "nodes": [
+    {
+      "id": "pe-01",
+      "name": "When called",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "pe-02",
+      "name": "Run stage prompt_engineer (src/ engine)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://gateway:8081/internal/stages/prompt_engineer",
+        "options": {
+          "timeout": 1800000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ execution_id: $json.execution_id, owner: $json.owner }) }}"
+      }
+    }
+  ],
+  "connections": {
+    "When called": {
+      "main": [
+        [
+          {
+            "node": "Run stage prompt_engineer (src/ engine)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "mcErrorHandler1"
+  },
+  "pinData": {},
+  "tags": []
+}

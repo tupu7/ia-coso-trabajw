@@ -1,0 +1,122 @@
+{
+  "id": "mcRecovery00001",
+  "name": "MC - Execution Recovery",
+  "active": true,
+  "nodes": [
+    {
+      "id": "rc-01",
+      "name": "Every 2 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 2
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "rc-02",
+      "name": "Find interrupted executions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://gateway:8081/internal/interrupted",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "rc-03",
+      "name": "One item per execution",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "return ($input.first().json.executions || []).map((e) => ({ json: { execution_id: e.execution_id } }));"
+      }
+    },
+    {
+      "id": "rc-04",
+      "name": "Resume via Main Orchestrator",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1040,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://127.0.0.1:5678/webhook/mc-run",
+        "options": {
+          "timeout": 15000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ execution_id: $json.execution_id }) }}"
+      },
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Every 2 minutes": {
+      "main": [
+        [
+          {
+            "node": "Find interrupted executions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find interrupted executions": {
+      "main": [
+        [
+          {
+            "node": "One item per execution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "One item per execution": {
+      "main": [
+        [
+          {
+            "node": "Resume via Main Orchestrator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "mcErrorHandler1"
+  },
+  "pinData": {},
+  "tags": []
+}

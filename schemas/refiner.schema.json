@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RefinerOutput",
+  "type": "object",
+  "required": [
+    "refined_solution",
+    "changes_made",
+    "errors_corrected",
+    "unresolved_issues",
+    "verification_required",
+    "acceptance_criteria_status"
+  ],
+  "properties": {
+    "refined_solution": { "type": "string", "minLength": 1 },
+    "changes_made": { "type": "array", "items": { "type": "string" } },
+    "errors_corrected": { "type": "array", "items": { "type": "string" } },
+    "unresolved_issues": { "type": "array", "items": { "type": "string" } },
+    "verification_required": { "type": "array", "items": { "type": "string" } },
+    "acceptance_criteria_status": { "type": "array", "items": { "type": "string" } }
+  }
+}

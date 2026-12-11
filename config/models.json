@@ -1,0 +1,113 @@
+{
+  "providers": {
+    "google": {
+      "enabled": true,
+      "type": "gemini",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "model": "gemini-3.8-flash",
+      "legacy_alias_note": "gemini-2.5-flash was deprecated for new free-tier projects in 2026; override via GOOGLE_MODEL env if your project still routes it.",
+      "free_tier_limits": {
+        "rpm": 15,
+        "daily_tokens": 1500000
+      }
+    },
+    "groq": {
+      "enabled": true,
+      "type": "openai_compatible",
+      "base_url": "https://api.groq.com/openai/v1",
+      "model": "openai/gpt-oss-120b",
+      "retired_models_blocked": [
+        "llama-3.3-70b-versatile",
+        "qwen/qwen3-32b",
+        "meta-llama/llama-4-scout-17b-16e-instruct"
+      ]
+    },
+    "openrouter": {
+      "enabled": true,
+      "type": "openai_compatible",
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "openrouter/free",
+      "verified_free_candidates": [
+        "openrouter/free",
+        "google/gemma-4-31b-it:free",
+        "google/gemma-4-26b-a4b-it:free",
+        "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "nvidia/nemotron-3.5-lightning:free"
+      ],
+      "free_tier_limits": {
+        "rpm": 20,
+        "rpd": 50,
+        "count_failed_requests": true
+      }
+    },
+    "ollama": {
+      "enabled": false,
+      "type": "ollama",
+      "base_url": "http://host.docker.internal:11434",
+      "model": "qwen3:8b",
+      "recommended_local_models": [
+        "qwen3:8b",
+        "gemma3:4b",
+        "deepseek-r1:8b"
+      ]
+    }
+  },
+  "agents": {
+    "prompt_engineer": {
+      "primary": "google",
+      "fallback": ["groq", "ollama"],
+      "max_tokens": 2048
+    },
+    "executor": {
+      "primary": "groq",
+      "fallback": ["google", "ollama"],
+      "max_tokens": 4096
+    },
+    "refiner": {
+      "primary": "openrouter",
+      "fallback": ["google", "ollama"],
+      "preserve_executor_on_total_failure": true,
+      "max_tokens": 4096
+    },
+    "council_technical": {
+      "role": "TECHNICAL",
+      "primary": "google",
+      "fallback": ["groq", "ollama"],
+      "max_tokens": 2048
+    },
+    "council_adversarial": {
+      "role": "ADVERSARIAL",
+      "primary": "groq",
+      "fallback": ["ollama", "google"],
+      "max_tokens": 2048
+    },
+    "council_completeness": {
+      "role": "COMPLETENESS",
+      "primary": "openrouter",
+      "fallback": ["google", "ollama"],
+      "max_tokens": 2048
+    },
+    "final_judge": {
+      "primary": "google",
+      "fallback": ["groq", "ollama"],
+      "max_tokens": 4096
+    }
+  },
+  "execution": {
+    "max_retries": 3,
+    "backoff_ms": [2000, 5000, 15000],
+    "exponential_backoff": true,
+    "request_timeout_ms": 120000,
+    "max_parallel_evaluators": 3,
+    "allow_partial_council": true,
+    "circuit_breaker_threshold": 3,
+    "circuit_breaker_cooldown_sec": 300,
+    "retryable_http_statuses": [429, 500, 502, 503, 504],
+    "council_policy": {
+      "3": "COMPLETE",
+      "2": "PARTIAL",
+      "1": "PROVISIONAL",
+      "0": "NONE"
+    }
+  }
+}

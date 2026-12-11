@@ -1,0 +1,16 @@
+{
+  "name": "n8n-multiagent-council",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multi-agent AI council: n8n orchestration + Node resilience engine + PostgreSQL",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node frontend/server.js",
+    "test": "node tests/run_all.js"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

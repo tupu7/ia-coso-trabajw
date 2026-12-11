@@ -1,0 +1,116 @@
+{
+  "generated_at": "2026-12-11T05:58:21.505Z",
+  "node": "v24.22.3",
+  "results": [
+    {
+      "id": "A1",
+      "desc": "API: códigos HTTP y validación de entradas",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": {
+        "health": {
+          "status": "ok",
+          "mode": "standalone",
+          "db": true,
+          "n8n": null
+        }
+      }
+    },
+    {
+      "id": "T1g",
+      "desc": "POST /jobs -> 202, se procesa en segundo plano y GET /jobs/result entrega el veredicto",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": {
+        "verdict": "APPROVED",
+        "early_status": 202
+      }
+    },
+    {
+      "id": "T11",
+      "desc": "Solicitudes duplicadas: misma Idempotency-Key o mismo texto sin clave -> mismo trabajo, ejecutado una vez",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": {
+        "prompt_engineer_calls_for_4_posts": 2
+      }
+    },
+    {
+      "id": "T11b",
+      "desc": "Repetir deliberadamente la misma petición con una Idempotency-Key nueva crea otro trabajo",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "T10",
+      "desc": "Cierre del navegador: el cliente envía y corta la conexión sin leer la respuesta; el trabajo termina igual",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": {
+        "execution_id": "1736ad56-03f7-4674-8648-289e043ba666",
+        "status": "completed"
+      }
+    },
+    {
+      "id": "T12",
+      "desc": "Reinicio del servicio: un gateway nuevo sobre el mismo almacenamiento conserva trabajos y resultados",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": {
+        "restored_execution": "89506887-e252-4d4f-be02-1ba6f9c537de",
+        "verdict": "APPROVED"
+      }
+    },
+    {
+      "id": "T9g",
+      "desc": "Interrupción a mitad + POST /recover?id= reanuda sin repetir etapas ya completadas",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": {
+        "repeated_stage_calls": 0,
+        "resumed_at": "council"
+      }
+    },
+    {
+      "id": "I1",
+      "desc": "Protocolo interno que usan los workflows de n8n: next -> stage -> ... -> done, con lease",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": {
+        "steps": [
+          "prompt_engineer",
+          "executor",
+          "refiner",
+          "council",
+          "final_judge"
+        ]
+      }
+    },
+    {
+      "id": "I2",
+      "desc": "stage-failed deja el job \"interrupted\" y libera el lease; /internal/interrupted lo lista tras la inactividad",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "S1",
+      "desc": "Seguridad: CORS solo para orígenes configurados; sin cabeceras abiertas por defecto",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "M1",
+      "desc": "Modo n8n: tras crear el job dispara el webhook mc-run; si n8n no responde el job queda \"queued\" (lo retoma la recuperación)",
+      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
+      "status": "PASS",
+      "evidence": {
+        "dispatched_payload": {
+          "execution_id": "645af190-d272-47b3-a092-85996c451f2b"
+        }
+      }
+    }
+  ]
+}

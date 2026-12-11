@@ -1,0 +1,197 @@
+{
+  "generated_at": "2026-12-11T05:58:11.913Z",
+  "node": "v24.22.3",
+  "results": [
+    {
+      "id": "T1",
+      "desc": "Ejecución normal de los 7 agentes",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "calls_per_agent": {
+          "prompt_engineer": 1,
+          "executor": 1,
+          "refiner": 1,
+          "council_TECHNICAL": 1,
+          "council_ADVERSARIAL": 1,
+          "council_COMPLETENESS": 1,
+          "judge": 1
+        },
+        "provider_used": {
+          "prompt_engineer": "google:gemini-3.8-flash",
+          "executor": "groq:openai/gpt-oss-120b",
+          "refiner": "openrouter:openrouter/free",
+          "council_technical": "google:gemini-3.8-flash",
+          "council_adversarial": "groq:openai/gpt-oss-120b",
+          "council_completeness": "openrouter:openrouter/free",
+          "final_judge": "google:gemini-3.8-flash"
+        }
+      }
+    },
+    {
+      "id": "T2",
+      "desc": "OpenRouter 429 (Retry-After) -> reintentos y fallback a Gemini en el Refiner",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "openrouter_calls": 3,
+        "daily_counter": 3,
+        "circuit": "OPEN",
+        "refiner": "google:gemini-3.8-flash"
+      }
+    },
+    {
+      "id": "T3",
+      "desc": "OpenRouter 503 -> fallback; si todos los proveedores del Refiner fallan se conserva al Executor",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "refiner": "skipped:executor_preserved"
+      }
+    },
+    {
+      "id": "T4",
+      "desc": "Error de Groq en el Executor -> fallback a Gemini",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "groq_errors_logged": 3,
+        "executor": "google:gemini-3.8-flash"
+      }
+    },
+    {
+      "id": "T5",
+      "desc": "JSON malformado: no se acepta (reintento/fallback); JSON en Markdown se normaliza",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "malformed_events": 4,
+        "markdown_normalized_provider": "groq:openai/gpt-oss-120b"
+      }
+    },
+    {
+      "id": "T6",
+      "desc": "Un evaluador no responde -> auditoría PARTIAL y nunca APPROVED pleno",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "statuses": [
+          "TECHNICAL:success",
+          "COMPLETENESS:success",
+          "ADVERSARIAL:failed"
+        ],
+        "gate_notes": [
+          "2/3 evaluaciones: degradado a APPROVED_WITH_RESERVATIONS"
+        ]
+      }
+    },
+    {
+      "id": "CB1",
+      "desc": "Hallazgo: el circuit breaker es por proveedor y compartido entre agentes (un evaluador caído puede dejar sin proveedores al juez)",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "failed_with": "All providers in chain [google -> groq -> ollama] failed for stage final_judge",
+        "recovered_after_cooldown": true
+      }
+    },
+    {
+      "id": "T7",
+      "desc": "Evaluadores contradictorios: se registran y el juez no puede aprobar por mayoría",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "verdict": "APPROVED_WITH_RESERVATIONS",
+        "gate_notes": [
+          "Error crítico de un evaluador sin resolver por el juez: máximo APPROVED_WITH_RESERVATIONS"
+        ]
+      }
+    },
+    {
+      "id": "T8",
+      "desc": "El juez confirma un error crítico -> REJECTED",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "gate_notes": [
+          "Error crítico confirmado por el juez: REJECTED"
+        ]
+      }
+    },
+    {
+      "id": "T8b",
+      "desc": "0 evaluaciones -> INSUFFICIENT_EVIDENCE sin llamar al juez",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "T9",
+      "desc": "Interrupción tras el Executor y recuperación sin repetir etapas completadas",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "prompt_engineer_calls": 1,
+        "executor_calls": 1,
+        "resumed_from": "refiner"
+      }
+    },
+    {
+      "id": "C1",
+      "desc": "Council: las 3 ramas se solapan en el tiempo (paralelismo real del motor)",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "council_wall_ms": 507,
+        "sequential_would_be_ms": 1500,
+        "starts_ms": [
+          0,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "Q1",
+      "desc": "Cuota diaria de OpenRouter: 30 reservas concurrentes con límite 5 -> exactamente 5 permitidas",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "allowed": 5
+      }
+    },
+    {
+      "id": "Q2",
+      "desc": "Cuota diaria: con límite agotado el proveedor se omite y se usa el fallback",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "openrouter_calls": 1,
+        "completeness_provider": "google:gemini-3.8-flash"
+      }
+    },
+    {
+      "id": "L1",
+      "desc": "Lease: un segundo proceso no puede tomar el job hasta que expire",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "ok": true
+      }
+    },
+    {
+      "id": "L2",
+      "desc": "Recuperación: solo se listan jobs sin lease vigente y con inactividad suficiente",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "N1",
+      "desc": "nextStage deriva la etapa pendiente del estado persistido",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    }
+  ]
+}

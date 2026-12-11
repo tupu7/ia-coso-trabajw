@@ -1,0 +1,150 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: council-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-n8n}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_postgres_password}
+      POSTGRES_DB: ${POSTGRES_DB:-n8n}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - council-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-n8n} -d ${POSTGRES_DB:-n8n}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    container_name: council-n8n
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    environment:
+      - DB_TYPE=postgresdb
+      - DB_POSTGRESDB_HOST=postgres
+      - DB_POSTGRESDB_PORT=5432
+      - DB_POSTGRESDB_DATABASE=${POSTGRES_DB:-n8n}
+      - DB_POSTGRESDB_USER=${POSTGRES_USER:-n8n}
+      - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD:-change_me_strong_postgres_password}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-change_me_32_byte_random_encryption_key}
+      - N8N_HOST=${N8N_HOST:-127.0.0.1}
+      - N8N_PORT=5678
+      - N8N_PROTOCOL=http
+      - WEBHOOK_URL=${WEBHOOK_URL:-http://127.0.0.1:5678/}
+      - GENERIC_TIMEZONE=${GENERIC_TIMEZONE:-America/El_Salvador}
+      - N8N_DIAGNOSTICS_ENABLED=false
+      - N8N_PERSONALIZATION_ENABLED=false
+      - EXECUTIONS_DATA_PRUNE=true
+      - EXECUTIONS_DATA_MAX_AGE=168
+      # INTEGRACIÓN: n8n solo orquesta; las API keys y la configuración de modelos viven únicamente en el servicio
+      # "gateway". Los Code nodes NO pueden leer variables de entorno (valor por defecto seguro, explícito).
+      - N8N_BLOCK_ENV_ACCESS_IN_NODE=true
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./workflows:/workflows:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - council-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:5678/healthz || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  gateway:
+    image: node:22-alpine
+    container_name: council-gateway
+    restart: unless-stopped
+    working_dir: /app
+    # /app es de solo lectura: se copia a /srv/app para instalar la dependencia "pg" (única) y arrancar
+    command: ["sh", "-c", "mkdir -p /srv/app && cp -r /app/. /srv/app/ && cd /srv/app && npm install --omit=dev --no-audit --no-fund --loglevel=error && node frontend/server.js"]
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+    environment:
+      - PORT=8080
+      - INTERNAL_PORT=8081
+      - NODE_ENV=production
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
+      - RECOVERY_STALE_SEC=${RECOVERY_STALE_SEC:-120}
+      - GATEWAY_MODE=${GATEWAY_MODE:-n8n}
+      - N8N_BASE_URL=http://n8n:5678
+      - DATABASE_URL=postgres://${POSTGRES_USER:-n8n}:${POSTGRES_PASSWORD:-change_me_strong_postgres_password}@postgres:5432/${POSTGRES_DB:-n8n}
+      - PGHOST=postgres
+      - PGPORT=5432
+      - PGUSER=${POSTGRES_USER:-n8n}
+      - PGPASSWORD=${POSTGRES_PASSWORD:-change_me_strong_postgres_password}
+      - PGDATABASE=${POSTGRES_DB:-n8n}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GROQ_API_KEY=${GROQ_API_KEY:-}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+      - GOOGLE_MODEL=${GOOGLE_MODEL:-gemini-3.8-flash}
+      - GROQ_MODEL=${GROQ_MODEL:-openai/gpt-oss-120b}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-openrouter/free}
+      - OLLAMA_ENABLED=${OLLAMA_ENABLED:-false}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      - OLLAMA_MODEL=${OLLAMA_MODEL:-qwen3:8b}
+      - REQUEST_TIMEOUT_MS=${REQUEST_TIMEOUT_MS:-120000}
+      - OPENROUTER_DAILY_LIMIT=${OPENROUTER_DAILY_LIMIT:-50}
+    volumes:
+      - ./:/app:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - council-net
+    depends_on:
+      postgres:
+        condition: service_healthy
+      n8n:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 90s   # el primer arranque ejecuta npm install
+
+  redis:
+    image: redis:7-alpine
+    container_name: council-redis
+    profiles: ["queue"]
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    networks:
+      - council-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: council-ollama
+    profiles: ["ollama"]
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - council-net
+
+volumes:
+  postgres_data:
+  n8n_data:
+  redis_data:
+  ollama_data:
+
+networks:
+  council-net:
+    driver: bridge

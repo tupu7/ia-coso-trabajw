@@ -1,0 +1,13 @@
+{
+  "generated_at": "2026-12-11T05:58:22.988Z",
+  "node": "v24.22.3",
+  "results": [
+    {
+      "id": "PG0",
+      "desc": "PostgreSQL disponible",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "SKIPPED",
+      "evidence": "No hay PostgreSQL en postgres://n8n:***@127.0.0.1:5432/n8n: la autentificaci�n password fall� para el usuario �n8n�"
+    }
+  ]
+}

@@ -1,0 +1,87 @@
+{
+  "id": "mcProviderHlth01",
+  "name": "MC - Provider Fallback Manager (health)",
+  "active": true,
+  "nodes": [
+    {
+      "id": "pv-01",
+      "name": "Webhook mc-providers",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "mc-providers",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "webhookId": "mc-providers-0001-0000-000000000006"
+    },
+    {
+      "id": "pv-02",
+      "name": "Provider health (circuit breaker + cuotas)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "http://gateway:8081/internal/providers/health",
+        "options": {
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "pv-03",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      }
+    }
+  ],
+  "connections": {
+    "Webhook mc-providers": {
+      "main": [
+        [
+          {
+            "node": "Provider health (circuit breaker + cuotas)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Provider health (circuit breaker + cuotas)": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "mcErrorHandler1"
+  },
+  "pinData": {},
+  "tags": []
+}
