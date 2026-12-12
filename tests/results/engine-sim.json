@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T05:58:11.913Z",
+  "generated_at": "2026-12-11T23:59:12.622Z",
   "node": "v24.22.3",
   "results": [
     {
@@ -142,12 +142,12 @@
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
       "status": "PASS",
       "evidence": {
-        "council_wall_ms": 507,
+        "council_wall_ms": 514,
         "sequential_would_be_ms": 1500,
         "starts_ms": [
           0,
-          1,
-          1
+          0,
+          0
         ]
       }
     },

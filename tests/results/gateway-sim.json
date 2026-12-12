@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T05:58:21.505Z",
+  "generated_at": "2026-12-11T23:59:20.128Z",
   "node": "v24.22.3",
   "results": [
     {
@@ -48,7 +48,7 @@
       "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
       "status": "PASS",
       "evidence": {
-        "execution_id": "1736ad56-03f7-4674-8648-289e043ba666",
+        "execution_id": "ed73a04c-42a1-41ec-b6fe-5988bfc2c546",
         "status": "completed"
       }
     },
@@ -58,7 +58,7 @@
       "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
       "status": "PASS",
       "evidence": {
-        "restored_execution": "89506887-e252-4d4f-be02-1ba6f9c537de",
+        "restored_execution": "1264b77b-f4ee-431d-b630-e73ee4f456f2",
         "verdict": "APPROVED"
       }
     },
@@ -108,7 +108,7 @@
       "status": "PASS",
       "evidence": {
         "dispatched_payload": {
-          "execution_id": "645af190-d272-47b3-a092-85996c451f2b"
+          "execution_id": "1ea0f1de-b6d2-46c3-a447-e12c15b3ecc4"
         }
       }
     }

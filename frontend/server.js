@@ -19,7 +19,7 @@ const MAX_REQUEST_CHARS = 50000;
 
 async function startGateway(opts = {}) {
   const env = { ...process.env, ...opts.env };
-  const mode = env.GATEWAY_MODE || 'n8n';
+  const mode = env.GATEWAY_MODE || 'standalone';
   const n8nBase = (env.N8N_BASE_URL || 'http://n8n:5678').replace(/\/$/, '');
   const corsOrigins = (env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
   const staleSec = Number(env.RECOVERY_STALE_SEC || 120);

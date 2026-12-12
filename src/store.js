@@ -74,6 +74,7 @@ class FilePersistenceStore {
       final_verdict: null,
       final_result: null,
       execution_status: 'queued',
+      lease_epoch: 0,
       current_stage: 'initialized',
       retry_count: 0,
       provider_used: {},
@@ -238,6 +239,7 @@ class FilePersistenceStore {
     const free = !row.lease_until || Date.parse(row.lease_until) < Date.now() || row.lease_owner === owner;
     if (!free) return null;
     row.lease_owner = owner;
+    row.lease_epoch = (row.lease_epoch || 0) + 1;
     row.lease_until = new Date(Date.now() + ttlSec * 1000).toISOString();
     row.updated_at = new Date().toISOString();
     this._write(db);
