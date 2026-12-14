@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T00:21:18.432Z",
+  "generated_at": "2026-12-14T23:41:15.175Z",
   "node": "v24.22.3",
   "results": [
     {
@@ -32,13 +32,8 @@
       "id": "T2",
       "desc": "OpenRouter 429 (Retry-After) -> reintentos y fallback a Gemini en el Refiner",
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
-      "status": "PASS",
-      "evidence": {
-        "openrouter_calls": 3,
-        "daily_counter": 3,
-        "circuit": "OPEN",
-        "refiner": "google:gemini-3.8-flash"
-      }
+      "status": "FAIL",
+      "evidence": "EPERM: operation not permitted, rename 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-e4inwv\\state.json.6896.tmp' -> 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-e4inwv\\state.json'"
     },
     {
       "id": "T3",
@@ -73,8 +68,17 @@
       "id": "T6",
       "desc": "Un evaluador no responde -> auditoría PARTIAL y nunca APPROVED pleno",
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
-      "status": "FAIL",
-      "evidence": "EPERM: operation not permitted, rename 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-ge7bJJ\\state.json.17324.tmp' -> 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-ge7bJJ\\state.json'"
+      "status": "PASS",
+      "evidence": {
+        "statuses": [
+          "TECHNICAL:success",
+          "COMPLETENESS:success",
+          "ADVERSARIAL:failed"
+        ],
+        "gate_notes": [
+          "2/3 evaluaciones: degradado a APPROVED_WITH_RESERVATIONS"
+        ]
+      }
     },
     {
       "id": "CB1",
@@ -120,8 +124,12 @@
       "id": "T9",
       "desc": "Interrupción tras el Executor y recuperación sin repetir etapas completadas",
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
-      "status": "FAIL",
-      "evidence": "EPERM: operation not permitted, rename 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-JZswtw\\state.json.17324.tmp' -> 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-JZswtw\\state.json'"
+      "status": "PASS",
+      "evidence": {
+        "prompt_engineer_calls": 1,
+        "executor_calls": 1,
+        "resumed_from": "refiner"
+      }
     },
     {
       "id": "C1",
@@ -129,12 +137,12 @@
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
       "status": "PASS",
       "evidence": {
-        "council_wall_ms": 508,
+        "council_wall_ms": 515,
         "sequential_would_be_ms": 1500,
         "starts_ms": [
           0,
-          1,
-          1
+          2,
+          3
         ]
       }
     },
