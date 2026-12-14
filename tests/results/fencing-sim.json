@@ -1,0 +1,62 @@
+{
+  "generated_at": "2026-12-13T01:34:14.990Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "F1",
+      "desc": "Fencing token: sube en cada nueva propiedad y se conserva en la renovación del mismo propietario",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "tokens": [
+          1,
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "id": "F2",
+      "desc": "Un propietario antiguo no puede escribir tras perder el lease (updateExecution y saveEvaluatorRun)",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "final_stage": "refiner"
+      }
+    },
+    {
+      "id": "F3",
+      "desc": "Pérdida real de lease en mitad de una ejecución: el propietario antiguo se detiene y no pisa los resultados del nuevo",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "A_result": "LeaseLostError",
+        "stale_writes_after_takeover": 0,
+        "final_status": "completed"
+      }
+    },
+    {
+      "id": "F4",
+      "desc": "Fence marcada como perdida (heartbeat fallido): la ejecución se detiene antes de la siguiente escritura",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "status": "processing"
+      }
+    },
+    {
+      "id": "F5",
+      "desc": "FilePersistenceStore appendEvent rechaza escrituras con lease expirado (LeaseLostError)",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "F6",
+      "desc": "releaseLease valida el fencing epoch y propietario: un intento de liberar con lease ya tomado por otro es rechazado con LeaseLostError",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    }
+  ]
+}

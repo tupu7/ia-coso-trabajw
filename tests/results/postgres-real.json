@@ -1,13 +1,102 @@
 {
-  "generated_at": "2026-12-12T00:21:32.719Z",
-  "node": "v24.22.3",
+  "generated_at": "2026-12-13T01:34:23.796Z",
+  "node": "v22.23.5",
   "results": [
     {
-      "id": "PG0",
-      "desc": "PostgreSQL disponible",
+      "id": "PG1",
+      "desc": "Migración idempotente: ensureSchema + 01_schema.sql + 02_lease_and_recovery.sql ejecutados múltiples veces sin error",
       "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
-      "status": "SKIPPED",
-      "evidence": "No hay PostgreSQL en postgres://n8n:***@127.0.0.1:5432/n8n: la autentificaci�n password fall� para el usuario �n8n�"
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "PG2",
+      "desc": "T1 real: ejecución completa de los 7 agentes persistida en tablas reales (respeta los CHECK del esquema)",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "PASS",
+      "evidence": {
+        "evaluators": [
+          {
+            "evaluator_role": "ADVERSARIAL",
+            "status": "success",
+            "provider": "groq"
+          },
+          {
+            "evaluator_role": "COMPLETENESS",
+            "status": "success",
+            "provider": "openrouter"
+          },
+          {
+            "evaluator_role": "TECHNICAL",
+            "status": "success",
+            "provider": "google"
+          }
+        ],
+        "success_events": 7
+      }
+    },
+    {
+      "id": "PG3",
+      "desc": "Cuota atómica: 30 reservas concurrentes de OpenRouter con límite 5 -> exactamente 5 (SQL real)",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "PG4",
+      "desc": "Reinicio de día: la cuota se reinicia atómicamente cuando quota_date es anterior",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "PG5",
+      "desc": "Circuit breaker atómico: 20 fallos concurrentes con umbral 5 -> contador exacto 20 y circuito OPEN con cooldown",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "PG6",
+      "desc": "Lease con carrera: 10 procesos intentan tomar el mismo job -> solo uno gana",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "PASS",
+      "evidence": {
+        "first_winner": "proc-0"
+      }
+    },
+    {
+      "id": "PG7",
+      "desc": "T9 real: interrupción + reinicio simulado (nuevo Pool y nuevo store) reanuda sin repetir etapas",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "PASS",
+      "evidence": {
+        "repeated_calls": 0
+      }
+    },
+    {
+      "id": "PG8",
+      "desc": "Council paralelo con BD real: las 3 ramas se solapan y la cuota/circuitos no pierden incrementos",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "PASS",
+      "evidence": {
+        "counter_total": 7,
+        "real_calls": 7
+      }
+    },
+    {
+      "id": "PG9",
+      "desc": "Gateway + PostgreSQL: POST /jobs, polling, cierre del gateway y nuevo gateway con otro pool conserva el resultado",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "PG10",
+      "desc": "Recuperación en PostgreSQL: un job \"processing\" con lease vencido se detecta y se reanuda vía /recover",
+      "category": "integración con PostgreSQL real (sin Docker/n8n; proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
     }
   ]
 }

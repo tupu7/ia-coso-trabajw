@@ -35,6 +35,7 @@ async function startMock() {
       const role = agent === 'council' ? (user.match(/evaluator_role: (\w+)/) || [])[1] : null;
       const rec = { provider, agent, role, t0: Date.now(), t1: null };
       calls.push(rec);
+      res.on('close', () => { if (!res.writableFinished) rec.clientClosed = true; rec.closedAt = Date.now(); }); // el cliente cerró la conexión antes de recibir respuesta
       const idx = calls.filter((c) => c.provider === provider && c.agent === agent && c.role === role).length;
       let plan = m.behave ? m.behave({ provider, agent, role, idx }) : null;
       plan = plan || {};

@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-12T00:21:31.858Z",
-  "node": "v24.22.3",
+  "generated_at": "2026-12-13T01:34:08.938Z",
+  "node": "v22.23.5",
   "results": [
     {
       "id": "A1",
@@ -10,9 +10,7 @@
       "evidence": {
         "health": {
           "status": "ok",
-          "mode": "standalone",
-          "db": true,
-          "n8n": null
+          "db": true
         }
       }
     },
@@ -48,7 +46,7 @@
       "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
       "status": "PASS",
       "evidence": {
-        "execution_id": "2166d065-020c-486f-b979-01d696a1c6e5",
+        "execution_id": "a159ab3d-5efb-4910-94de-b0222466f06f",
         "status": "completed"
       }
     },
@@ -58,7 +56,7 @@
       "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
       "status": "PASS",
       "evidence": {
-        "restored_execution": "81a2fde1-6aea-4a2a-93ca-3d8d75b02168",
+        "restored_execution": "ddc2992d-eb9f-4972-8dab-c80a9d6f838d",
         "verdict": "APPROVED"
       }
     },
@@ -73,28 +71,6 @@
       }
     },
     {
-      "id": "I1",
-      "desc": "Protocolo interno que usan los workflows de n8n: next -> stage -> ... -> done, con lease",
-      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
-      "status": "PASS",
-      "evidence": {
-        "steps": [
-          "prompt_engineer",
-          "executor",
-          "refiner",
-          "council",
-          "final_judge"
-        ]
-      }
-    },
-    {
-      "id": "I2",
-      "desc": "stage-failed deja el job \"interrupted\" y libera el lease; /internal/interrupted lo lista tras la inactividad",
-      "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
-      "status": "PASS",
-      "evidence": null
-    },
-    {
       "id": "S1",
       "desc": "Seguridad: CORS solo para orígenes configurados; sin cabeceras abiertas por defecto",
       "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
@@ -102,14 +78,12 @@
       "evidence": null
     },
     {
-      "id": "M1",
-      "desc": "Modo n8n: tras crear el job dispara el webhook mc-run; si n8n no responde el job queda \"queued\" (lo retoma la recuperación)",
+      "id": "I3",
+      "desc": "API interna para n8n (opción A): /internal/jobs, /status y /result ejecutan el pipeline completo en el gateway; no existen endpoints de etapas",
       "category": "integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)",
       "status": "PASS",
       "evidence": {
-        "dispatched_payload": {
-          "execution_id": "9fed6e3d-1386-4cc5-aa07-3d08edfb298f"
-        }
+        "final_verdict": "APPROVED"
       }
     }
   ]

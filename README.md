@@ -1,46 +1,24 @@
-# n8n Multi-Agent Council — paquete integrado (pasos 4–7 + correcciones)
+# n8n Multi-Agent Council
 
-> **Estado: NO probado en n8n real.** No incluye la integración con el proyecto de Antigravity. Lee `docs/INTEGRATION_REPORT.md`.
+Sistema multiagente: **Prompt Engineer → Executor → Refiner → Council (3 evaluadores en paralelo) → Judge**. El motor Node (`src/`) y el gateway (`frontend/server.js`) ejecutan el pipeline completo con PostgreSQL, leases con *fencing token*, cuota/circuit breaker atómicos y recuperación. **n8n solo inicia trabajos, consulta estado/resultado y dispara la recuperación** (`docs/N8N_WORKFLOWS.md`).
 
-Complemento para `n8n-multiagent-council`. Cópialo sobre la raíz del proyecto (no pisa `src/`, `schemas/` ni `config/`).
+> **Estado: NO validado en Docker, PostgreSQL real, n8n real ni con proveedores reales.** Resultados de pruebas obtenidos en un entorno Linux con proveedores simulados y un PostgreSQL temporal; ver `docs/CURRENT_STATUS.md`. Lee `docs/CURRENT_STATUS.md`, `docs/KNOWN_ISSUES.md` y `docs/TEST_RESULTS.md` antes de ejecutar.
 
-## Contenido
-| Ruta | Qué es |
-|---|---|
-| `workflows/*.json` | 9 workflows modulares + API Gateway (IDs fijos), generados por `scripts/gen_workflows.py` |
-| `code/*.js` | Fuente única del código de los Code nodes (Provider Manager, agregación del Council, compuerta del juez) |
-| `db/init/02_mc_api.sql` | Tablas `mc_jobs`, `mc_evaluations`, `mc_error_log` |
-| `prompts_default/` | Prompts de respaldo; si existe `prompts/<nombre>.md` en tu proyecto, el generador lo usa |
-| `frontend/index.html` | Interfaz local (abrir en el navegador) |
-| `tests/` | Pruebas de lógica ejecutables + scripts E2E + generador del informe |
-| `docs/` | `ARCHITECTURE.md`, `VALIDATION_REPORT.md` |
-
-## Puesta en marcha (Windows + Docker Desktop) — SIN VERIFICAR en una instancia real
-1. Copia `.env.example` a `.env` y rellena tus claves (nunca subas `.env`). Pasa esas variables al servicio `n8n` en `docker-compose.yml` y liga el puerto como `127.0.0.1:5678:5678`.
-2. `docker compose up -d`. Si la BD ya existía, ejecuta `db/init/02_mc_api.sql` y `db/init/03_mc_provider_state.sql` con `psql`.
-3. En n8n crea una credencial Postgres llamada exactamente **Postgres (multiagent)** (el ID lo asigna n8n; el script lo resuelve).
-4. Desde Git Bash/WSL: `./scripts/import_workflows.sh`, luego `docker compose restart n8n`.
-5. Sirve el frontend: `python -m http.server 8080 -d frontend` y abre `http://localhost:8080`.
-
-**Recuperación**: `POST /webhook/recover` fuerza la búsqueda de trabajos interrumpidos; el reanudado automático corre cada 2 min y respeta el lease de 10 min.
-
-## API (base `http://localhost:5678/webhook`)
-| Método y ruta | Respuesta |
-|---|---|
-| `POST /jobs` `{"request":"..."}` (cabecera opcional `Idempotency-Key`) | `202 {execution_id, status_url}`; `200 duplicate:true` si ya existe |
-| `GET /jobs/status?id=<uuid>` | estado, etapa, proveedores usados, completitud de la auditoría (404 si no existe) |
-| `GET /jobs/result?id=<uuid>` | `200` con veredicto y solución; `202` si aún no termina |
-| `GET /jobs` | últimos 50 trabajos |
-| `GET /health` | `{status, db, pending_jobs}` |
-| `POST /recover` | fuerza la búsqueda de trabajos interrumpidos |
-
-Se usa `?id=` en lugar de `/jobs/{id}` porque n8n antepone el `webhookId` a las rutas con parámetros; si necesitas la forma `/jobs/{id}` exacta, ponla con un proxy inverso.
-
-## Pruebas
+## Windows + Docker Desktop (sin probar)
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\setup_env.ps1   # crea .env con secretos aleatorios (no lo subas a Git)
+# edita .env y añade GEMINI_API_KEY / GROQ_API_KEY / OPENROUTER_API_KEY
+docker compose up -d                                              # falla si faltan secretos (por diseño)
+powershell -ExecutionPolicy Bypass -File .\scripts\pg_test.ps1     # pruebas contra PostgreSQL real (contenedor desechable)
 ```
-node tests/logic.test.js      # 16 pruebas de lógica con proveedores simulados
-python3 scripts/validate_workflows.py
-tests/e2e/t01_normal.sh ...   # requieren stack real y API keys
-node tests/make_report.js     # regenera docs/VALIDATION_REPORT.md
+Importar workflows: crea en n8n las credenciales Header Auth descritas en `scripts\import_workflows.ps1` y ejecútalo. Parar: `docker compose down` (sin `-v` conserva los datos).
+
+## Pruebas locales (simuladas, sin Docker)
 ```
-Consulta `docs/VALIDATION_REPORT.md` para ver qué está probado y qué sigue pendiente.
+npm install
+node tests/run_all.js        # genera docs/TEST_RESULTS.md (PASS / FAIL / NOT TESTED / BLOCKED)
+```
+## API
+Pública (`:8080`, token `GATEWAY_API_TOKEN`): `POST /jobs` (+`Idempotency-Key`), `GET /jobs/status?id=`, `GET /jobs/result?id=`, `GET /jobs`, `POST /recover[?id=]`, `GET /health` (mínimo, sin token).
+Interna (`:8081`, solo red Docker, token `INTERNAL_API_TOKEN`): `/internal/jobs*`, `/internal/recover`, `/internal/providers/health`, `/internal/error-log`.
+Seguridad: tokens distintos, validación de Host (DNS rebinding) y de Origin, sin tokens válidos el gateway no arranca. **Pendiente**: backend del dashboard con sesiones (el navegador nunca debe recibir `GATEWAY_API_TOKEN`).

@@ -1,20 +1,29 @@
-const fs = require('fs'), path = require('path'); const R = path.join(__dirname, 'results');
+'use strict';
+// Genera docs/TEST_RESULTS.md a partir de tests/results/*.json. Estados: PASS / FAIL / NOT TESTED / BLOCKED. Nada se marca PASS sin un resultado real.
+const fs = require('node:fs'), path = require('node:path'), os = require('node:os'); const R = path.join(__dirname, 'results');
 const rd = (f) => { try { return JSON.parse(fs.readFileSync(path.join(R, f), 'utf8')); } catch { return null; } };
-const logic = rd('logic-results.json'); const L = Object.fromEntries((logic?.results || []).map((r) => [r.id, r]));
-const map = [
-  ['T1', 'Ejecución normal de los 7 agentes', 'e2e'], ['T2', 'OpenRouter HTTP 429', ['T2']], ['T3', 'OpenRouter HTTP 503', ['T3', 'T3b']],
-  ['T4', 'Groq devuelve un error', ['T4', 'T4b']], ['T5', 'JSON malformado', ['T5a', 'T5b', 'T5c']], ['T6', 'Un evaluador no responde', ['T6', 'T6b', 'T6c']],
-  ['T7', 'Evaluadores contradictorios', ['T7']], ['T8', 'El juez detecta un error crítico', ['T8']], ['T9', 'Interrupción y recuperación', 'e2e'],
-  ['T10', 'Cierre del navegador', 'e2e'], ['T11', 'Solicitud duplicada', 'e2e'], ['T12', 'Reinicio de servicios y persistencia', 'e2e'] ];
-let md = `# Informe de validación técnica\n\nGenerado: ${new Date().toISOString()}\n\n` +
-`**Alcance real de la evidencia.** Las pruebas "lógica simulada" ejecutan el código de los Code nodes (\`code/*.js\`, el mismo que se incrusta en los workflows) con proveedores simulados en Node ${logic?.node || '?'}. ` +
-`No prueban n8n, PostgreSQL ni APIs reales. Las pruebas E2E requieren Docker, n8n y API keys reales; si no hay archivo de resultado figuran como PENDIENTE.\n\n| Prueba | Descripción | Estado | Evidencia |\n|---|---|---|---|\n`;
-for (const [id, desc, src] of map) {
-  let st, ev;
-  if (src === 'e2e') { const r = rd(`e2e-${id}.json`); st = r ? `${r.status} (E2E)` : 'PENDIENTE (requiere stack real)'; ev = r ? '`' + JSON.stringify(r.evidence).slice(0, 160) + '`' : `\`tests/e2e/${{T1:'t01_normal',T9:'t09_recovery',T10:'t10_browser_closed',T11:'t11_duplicate',T12:'t12_restart'}[id]}.sh\``; }
-  else { const rs = src.map((k) => L[k]).filter(Boolean); const all = rs.length === src.length && rs.every((r) => r.status === 'PASS'); st = all ? 'PASS (lógica simulada; E2E pendiente)' : 'FAIL'; ev = src.map((k) => `${k}:${L[k]?.status || 'n/a'}`).join(' '); }
-  md += `| ${id} | ${desc} | ${st} | ${ev} |\n`;
-}
-md += `\n## Pruebas adicionales (lógica simulada)\n\n` + (logic?.results || []).filter((r) => ['CB', 'OR', 'SEC', 'DB1', 'BUD', 'DAY', 'DB0'].includes(r.id)).map((r) => `- ${r.id} — ${r.name}: **${r.status}**`).join('\n') + '\n';
-md += `\n## Limitaciones conocidas\n\n- Los workflows se generan y validan estructuralmente (JSON, conexiones, sintaxis JS) pero **no se han importado en una instancia real de n8n** (sin red/Docker en el entorno de desarrollo).\n- El SQL de \`mc_provider_state\` y el de los workflows **no se ha ejecutado contra PostgreSQL**; \`fakeDb\` en los tests es un modelo de su semántica, no evidencia del SQL.\n- Los parámetros exactos de nodos (Postgres 2.5, Execute Workflow 1.1, Merge 3, Switch 3) deben confirmarse al importar en tu versión de n8n.\n- No hay evidencia de que las ramas del Council se ejecuten en paralelo (el modelo de ejecución v1 de n8n recorre las ramas una tras otra; no verificado aquí); ver docs/INTEGRATION_REPORT.md.\n- T2–T8 solo tienen evidencia de lógica simulada; la prueba real requiere API keys y forzar fallos en proveedores.\n`;
-fs.writeFileSync(path.join(__dirname, '..', 'docs', 'VALIDATION_REPORT.md'), md); console.log(md);
+const SUITES = [['engine-sim', 'Motor (proveedores simulados, store en archivo)', 'simulada'], ['gateway-sim', 'Gateway (HTTP real, proveedores simulados, store en archivo)', 'simulada'], ['fencing-sim', 'Fencing / pérdida de lease (store en archivo)', 'simulada'],
+  ['judge-policy', 'Política del Judge (función pura)', 'unitaria'], ['provider-keys', 'API keys ausentes (store en archivo)', 'simulada'], ['security', 'Seguridad del gateway (HTTP real)', 'integración local'], ['concurrency', 'Idempotencia concurrente (gateway real, store en archivo)', 'simulada'], ['abort', 'Cancelación al perder el lease (gateway/motor reales, proveedores simulados)', 'simulada'],
+  ['postgres-real', 'PostgreSQL real (suite original)', 'integración PostgreSQL'], ['postgres-fencing', 'PostgreSQL real: fencing y leases', 'integración PostgreSQL']];
+const all = {}; const present = {};
+for (const [n] of SUITES) { const d = rd(n + '.json'); if (d) { present[n] = d; for (const r of d.results) all[`${n}:${r.id}`] = r; } }
+const st = (r) => (!r ? 'NOT TESTED' : r.status === 'PASS' ? 'PASS' : r.status === 'FAIL' ? 'FAIL' : 'NOT TESTED');
+const cell = (keys, blocked = false) => { const rs = keys.map((k) => all[k]); if (rs.some((r) => r && r.status === 'FAIL')) return 'FAIL'; if (rs.every((r) => r && r.status === 'PASS')) return 'PASS'; return blocked ? 'BLOCKED' : 'NOT TESTED'; };
+const PG = true; // sin PostgreSQL en el entorno de desarrollo => BLOCKED mientras no exista el resultado real
+const rows = [
+  ['1', '30 reservas concurrentes, límite 5 -> exactamente 5', ['engine-sim:Q1'], ['postgres-real:PG3']], ['2', '30 trabajos con la misma Idempotency-Key -> un trabajo', ['concurrency:C2'], []],
+  ['3', 'Claves distintas -> trabajos independientes', ['concurrency:C3', 'gateway-sim:T11b'], []], ['4', 'Dos procesos piden el mismo lease -> solo uno', ['fencing-sim:F1', 'engine-sim:L1'], ['postgres-real:PG6', 'postgres-fencing:PF1']],
+  ['5', 'Pérdida de lease: el propietario antiguo no puede escribir', ['fencing-sim:F2', 'fencing-sim:F3', 'fencing-sim:F4'], ['postgres-fencing:PF2', 'postgres-fencing:PF3']],
+  ['6', 'Reinicio del gateway: trabajos persistidos y recuperables', ['gateway-sim:T12', 'gateway-sim:T9g'], ['postgres-real:PG9', 'postgres-real:PG10']], ['7', 'Reinicio durante una etapa: reanuda sin repetir etapas', ['engine-sim:T9', 'gateway-sim:T9g'], ['postgres-real:PG7']],
+  ['8', 'Council: tres evaluadores en paralelo real', ['engine-sim:C1'], ['postgres-real:PG8']], ['9', 'T6: el Judge dispone de fallback', ['engine-sim:T6b', 'engine-sim:T6'], []],
+  ['10', 'Judge: rechazos y errores críticos no se ignoran', ['judge-policy:J1', 'judge-policy:J3', 'judge-policy:J4', 'judge-policy:J5', 'judge-policy:J6', 'judge-policy:J7', 'engine-sim:T7', 'engine-sim:T8'], []],
+  ['11', 'API key ausente: sin cuota, sin fallo, sin circuito', ['provider-keys:K1', 'provider-keys:K2'], []], ['12', 'Gateway: solicitudes no autorizadas rechazadas', ['security:S1', 'security:S2', 'security:S4', 'security:S5', 'security:S6'], []],
+  ['13', 'Pérdida de lease: cancela la llamada HTTP en curso, el backoff y las 3 ramas del Council', ['abort:AB1', 'abort:AB4', 'abort:AB5', 'abort:AB6', 'abort:AB7'], []],
+];
+let md = `# TEST_RESULTS\n\nGenerado: ${new Date().toISOString()} · Node ${Object.values(present)[0]?.node || '?'} · Sistema operativo de esta ejecución: ${os.type()} ${os.release()} (${os.platform()}/${os.arch()})\n\n**PASS** = ejecutada y aprobada · **FAIL** = ejecutada y falló · **NOT TESTED** = no ejecutada · **BLOCKED** = no se pudo ejecutar en el entorno de desarrollo (sin PostgreSQL/Docker/red).\nLas pruebas con proveedores simulados NO son pruebas con APIs reales.\n\n## Comprobaciones mínimas exigidas\n\n| # | Comprobación | Simulada / unitaria / local | PostgreSQL real | n8n real, Docker, APIs reales |\n|---|---|---|---|---|\n`;
+for (const [n, d, a, b] of rows) md += `| ${n} | ${d} | ${cell(a)} | ${b.length ? cell(b, PG) : '—'} | NOT TESTED |\n`;
+md += `\n## Todas las pruebas ejecutadas\n\n| Suite | Categoría | ID | Descripción | Estado |\n|---|---|---|---|---|\n`;
+for (const [n, label, cat] of SUITES) { const d = present[n]; if (!d) { md += `| ${label} | ${cat} | — | (suite no ejecutada) | NOT TESTED |\n`; continue; } for (const r of d.results) md += `| ${label} | ${cat} | ${r.id} | ${r.desc} | ${r.status === 'SKIPPED' ? 'NOT TESTED' : r.status} |\n`; }
+const tot = Object.values(all); md += `\n**Totales:** ${tot.filter((r) => r.status === 'PASS').length} PASS, ${tot.filter((r) => r.status === 'FAIL').length} FAIL, ${tot.filter((r) => r.status === 'SKIPPED').length} NOT TESTED (omitidas).\n`;
+md += `\n## Qué NO está demostrado\n- **PostgreSQL real**: el SQL de fencing, cuota, circuito y leases solo se ha probado mediante el store de archivo. Los scripts \`tests/postgres_fencing.test.js\` y \`tests/postgres.test.js\` existen y se ejecutan con \`scripts/pg_test.ps1\`.\n- **n8n real, Docker Desktop, Windows**: no ejecutados. Solo se ha validado la estructura de los workflows, no su ejecución.\n- **Proveedores reales**: ninguna llamada a Gemini, Groq u OpenRouter; los nombres de modelo no están verificados.\n- **Sistema operativo**: estos resultados corresponden SOLO al sistema indicado en la cabecera (\`${os.type()} ${os.release()}\`). Un resultado de otro sistema (por ejemplo Windows PowerShell) no queda demostrado por este informe.\n`;
+fs.writeFileSync(path.join(__dirname, '..', 'docs', 'TEST_RESULTS.md'), md); console.log('docs/TEST_RESULTS.md generado');

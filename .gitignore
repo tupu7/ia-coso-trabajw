@@ -1,5 +1,11 @@
-﻿.env
+.env
+.env.*
+!.env.example
+*.zip
 *.db
 *.sqlite
 node_modules/
 __pycache__/
+data/
+node_modules/
+.env

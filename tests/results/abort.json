@@ -1,0 +1,99 @@
+{
+  "generated_at": "2026-12-13T01:34:21.878Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "AB1",
+      "desc": "callSingleProvider: abortar la señal cierra la conexión HTTP en curso (no espera al timeout) y propaga el motivo",
+      "category": "simulada (Gateway/motor reales, proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "elapsed_ms": 88,
+        "server_saw_client_close": true
+      }
+    },
+    {
+      "id": "AB2",
+      "desc": "Señal ya abortada: no se abre ninguna conexión",
+      "category": "simulada (Gateway/motor reales, proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "provider_calls": 0
+      }
+    },
+    {
+      "id": "AB3",
+      "desc": "Sin señal el comportamiento anterior se conserva: el timeout propio sigue devolviendo fallo reintentable 408",
+      "category": "simulada (Gateway/motor reales, proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "status": 408
+      }
+    },
+    {
+      "id": "AB4",
+      "desc": "Espera entre reintentos interrumpible: al abortar durante el backoff no hay más llamadas ni más reintentos",
+      "category": "simulada (Gateway/motor reales, proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "elapsed_ms": 203,
+        "provider_calls": 1
+      }
+    },
+    {
+      "id": "AB5",
+      "desc": "Gateway: el heartbeat detecta el lease perdido y la llamada HTTP en curso se cancela de inmediato (sin esperar al timeout de 30 s)",
+      "category": "simulada (Gateway/motor reales, proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "cancelled_in_ms": 302,
+        "provider_calls": 1,
+        "status": "processing"
+      }
+    },
+    {
+      "id": "AB6",
+      "desc": "Gateway + Council: al perder el lease se cancelan las TRES ramas paralelas y no se llega al Final Judge",
+      "category": "simulada (Gateway/motor reales, proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "roles_cancelled": [
+          "TECHNICAL",
+          "ADVERSARIAL",
+          "COMPLETENESS"
+        ],
+        "cancelled_in_ms": 253,
+        "status": "processing"
+      }
+    },
+    {
+      "id": "AB7",
+      "desc": "runOrResumeExecution con señal abortada entre etapas: se detiene antes de la siguiente etapa y no marca failed",
+      "category": "simulada (Gateway/motor reales, proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "executor_calls": 0,
+        "status": "processing"
+      }
+    },
+    {
+      "id": "AB8",
+      "desc": "Apagado del Gateway: close() aborta las ejecuciones en curso (conexión HTTP cerrada)",
+      "category": "simulada (Gateway/motor reales, proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "closed": true
+      }
+    },
+    {
+      "id": "AB9",
+      "desc": "PostgreSQL REAL + Gateway: lease perdido -> llamada HTTP en curso cancelada, sin nuevas llamadas, ejecución no marcada failed",
+      "category": "integración PostgreSQL (proveedores simulados)",
+      "status": "PASS",
+      "evidence": {
+        "cancelled_in_ms": 303,
+        "status": "processing"
+      }
+    }
+  ]
+}

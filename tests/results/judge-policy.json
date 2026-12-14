@@ -1,0 +1,71 @@
+{
+  "generated_at": "2026-12-13T01:34:15.030Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "J1",
+      "desc": "Crítico sin resolver + juez APPROVED -> como mucho APPROVED_WITH_RESERVATIONS",
+      "category": "unitaria (función pura)",
+      "status": "PASS",
+      "evidence": [
+        "R4: hallazgo crítico sin resolver con justificación verificable; aprobación plena no permitida"
+      ]
+    },
+    {
+      "id": "J2",
+      "desc": "Crítico disputado con justificación verificable y sin votos REJECT -> puede mantenerse APPROVED",
+      "category": "unitaria (función pura)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "J3",
+      "desc": "Disputa corta o genérica NO resuelve el hallazgo",
+      "category": "unitaria (función pura)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "J4",
+      "desc": "Tres REJECT + juez APPROVED con disputas genéricas -> REJECTED",
+      "category": "unitaria (función pura)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "J5",
+      "desc": "Todos rechazan pero el juez dice APPROVED_WITH_RESERVATIONS con disputas justificadas -> sigue REJECTED (no hay contradicción: R2 prevalece)",
+      "category": "unitaria (función pura)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "J6",
+      "desc": "Dos REJECT y un APPROVE + juez APPROVED -> nunca APPROVED pleno",
+      "category": "unitaria (función pura)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "J7",
+      "desc": "Crítico confirmado por el juez -> REJECTED",
+      "category": "unitaria (función pura)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "J8",
+      "desc": "Caso positivo: sin críticos ni rechazos, el juez puede aprobar",
+      "category": "unitaria (función pura)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "J9",
+      "desc": "El juez nunca mejora un REJECTED y las reglas nunca lo suben",
+      "category": "unitaria (función pura)",
+      "status": "PASS",
+      "evidence": null
+    }
+  ]
+}

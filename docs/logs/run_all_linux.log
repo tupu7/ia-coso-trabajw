@@ -1,0 +1,62 @@
+PASS  [engine-sim] T1 Ejecución normal de los 7 agentes
+PASS  [engine-sim] T2 OpenRouter 429 (Retry-After) -> reintentos y fallback a Gemini en el Refiner
+PASS  [engine-sim] T3 OpenRouter 503 -> fallback; si todos los proveedores del Refiner fallan se conserva al Executor
+PASS  [engine-sim] T4 Error de Groq en el Executor -> fallback a Gemini
+PASS  [engine-sim] T5 JSON malformado: no se acepta (reintento/fallback); JSON en Markdown se normaliza
+PASS  [engine-sim] T6 Un evaluador no responde -> auditoría PARTIAL y nunca APPROVED pleno
+PASS  [engine-sim] T6b T6 corregido: un evaluador caído abre Google y Groq, pero el Juez usa OpenRouter y la ejecución completa
+PASS  [engine-sim] T7 Evaluadores contradictorios: se registran y el juez no puede aprobar por mayoría
+PASS  [engine-sim] T8 El juez confirma un error crítico -> REJECTED
+PASS  [engine-sim] T8b 0 evaluaciones -> INSUFFICIENT_EVIDENCE sin llamar al juez
+PASS  [engine-sim] T9 Interrupción tras el Executor y recuperación sin repetir etapas completadas
+PASS  [engine-sim] C1 Council: las 3 ramas se solapan en el tiempo (paralelismo real del motor)
+PASS  [engine-sim] Q1 Cuota diaria de OpenRouter: 30 reservas concurrentes con límite 5 -> exactamente 5 permitidas
+PASS  [engine-sim] Q2 Cuota diaria: con límite agotado el proveedor se omite y se usa el fallback
+PASS  [engine-sim] L1 Lease: un segundo proceso no puede tomar el job hasta que expire
+PASS  [engine-sim] L2 Recuperación: solo se listan jobs sin lease vigente y con inactividad suficiente
+PASS  [engine-sim] N1 nextStage deriva la etapa pendiente del estado persistido
+{"t":"2026-12-12T16:00:01.171Z","level":"info","msg":"gateway_started","public_port":42599,"internal_port":40075}
+PASS  [gateway-sim] A1 API: códigos HTTP y validación de entradas
+PASS  [gateway-sim] T1g POST /jobs -> 202, se procesa en segundo plano y GET /jobs/result entrega el veredicto
+PASS  [gateway-sim] T11 Solicitudes duplicadas: misma Idempotency-Key o mismo texto sin clave -> mismo trabajo, ejecutado una vez
+PASS  [gateway-sim] T11b Repetir deliberadamente la misma petición con una Idempotency-Key nueva crea otro trabajo
+PASS  [gateway-sim] T10 Cierre del navegador: el cliente envía y corta la conexión sin leer la respuesta; el trabajo termina igual
+{"t":"2026-12-12T16:00:02.420Z","level":"info","msg":"gateway_started","public_port":44741,"internal_port":45997}
+PASS  [gateway-sim] T12 Reinicio del servicio: un gateway nuevo sobre el mismo almacenamiento conserva trabajos y resultados
+PASS  [gateway-sim] T9g Interrupción a mitad + POST /recover?id= reanuda sin repetir etapas ya completadas
+{"t":"2026-12-12T16:00:02.552Z","level":"info","msg":"gateway_started","public_port":43461,"internal_port":39053}
+PASS  [gateway-sim] S1 Seguridad: CORS solo para orígenes configurados; sin cabeceras abiertas por defecto
+PASS  [gateway-sim] I3 API interna para n8n (opción A): /internal/jobs, /status y /result ejecutan el pipeline completo en el gateway; no existen endpoints de etapas
+PASS  [fencing-sim] F1 Fencing token: sube en cada nueva propiedad y se conserva en la renovación del mismo propietario
+PASS  [fencing-sim] F2 Un propietario antiguo no puede escribir tras perder el lease (updateExecution y saveEvaluatorRun)
+PASS  [fencing-sim] F3 Pérdida real de lease en mitad de una ejecución: el propietario antiguo se detiene y no pisa los resultados del nuevo
+PASS  [fencing-sim] F4 Fence marcada como perdida (heartbeat fallido): la ejecución se detiene antes de la siguiente escritura
+PASS  [judge-policy] J1 Crítico sin resolver + juez APPROVED -> como mucho APPROVED_WITH_RESERVATIONS
+PASS  [judge-policy] J2 Crítico disputado con justificación verificable y sin votos REJECT -> puede mantenerse APPROVED
+PASS  [judge-policy] J3 Disputa corta o genérica NO resuelve el hallazgo
+PASS  [judge-policy] J4 Tres REJECT + juez APPROVED con disputas genéricas -> REJECTED
+PASS  [judge-policy] J5 Todos rechazan pero el juez dice APPROVED_WITH_RESERVATIONS con disputas justificadas -> sigue REJECTED (no hay contradicción: R2 prevalece)
+PASS  [judge-policy] J6 Dos REJECT y un APPROVE + juez APPROVED -> nunca APPROVED pleno
+PASS  [judge-policy] J7 Crítico confirmado por el juez -> REJECTED
+PASS  [judge-policy] J8 Caso positivo: sin críticos ni rechazos, el juez puede aprobar
+PASS  [judge-policy] J9 El juez nunca mejora un REJECTED y las reglas nunca lo suben
+PASS  [provider-keys] K1 Sin GROQ_API_KEY: Groq se omite sin llamadas, sin cuota, sin fallos y sin abrir el circuito; el resto de proveedores completa la ejecución
+PASS  [provider-keys] K2 Sin ninguna clave: la etapa falla con error claro y no toca cuotas ni circuitos de ningún proveedor
+{"t":"2026-12-12T16:00:06.678Z","level":"info","msg":"gateway_started","public_port":42261,"internal_port":37287}
+PASS  [security] S1 Sin token: 401 en todos los endpoints protegidos (públicos e internos)
+PASS  [security] S2 Token incorrecto y tokens intercambiados: 401 (el token público no sirve en la API interna ni al revés)
+PASS  [security] S3 Token válido: 200 en público e interno
+PASS  [security] S4 DNS rebinding: Host no permitido -> 403 incluso con token válido
+PASS  [security] S5 Origin: no permitido -> 403 con token válido; permitido -> 200; la API interna rechaza cualquier Origin
+PASS  [security] S6 Las tres comprobaciones son independientes: Origin permitido NO sustituye al token, Host correcto NO sustituye al token
+PASS  [security] S7 /health sin token devuelve solo {status} (sin modo, versiones ni estado interno)
+PASS  [security] S8 Respuestas de error sin secretos ni detalles internos (stage_failed genérico; tokens y claves ausentes de todas las respuestas)
+PASS  [security] S9 Fail-fast: sin tokens, tokens cortos, de ejemplo, iguales o con contraseña de BD débil el gateway NO arranca; el mensaje no contiene valores
+{"t":"2026-12-12T16:00:06.783Z","level":"info","msg":"gateway_started","public_port":34085,"internal_port":46181}
+PASS  [concurrency] C2 30 solicitudes simultáneas con la MISMA Idempotency-Key -> un solo trabajo (un 202, 29 duplicados) y una sola ejecución del pipeline
+PASS  [concurrency] C3 30 solicitudes con claves DISTINTAS (mismo texto) -> 30 trabajos independientes
+NOT TESTED: sin PostgreSQL (TEST_DATABASE_URL). Use scripts/pg_test.ps1
+workflows: 4 | errores: 0
+docs/TEST_RESULTS.md generado
+
+Suites locales simuladas: PASS. NOT TESTED (no ejecutadas): postgres_fencing, n8n real, Docker, proveedores reales.

@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-12-12T00:21:18.432Z",
-  "node": "v24.22.3",
+  "generated_at": "2026-12-13T01:34:07.293Z",
+  "node": "v22.23.5",
   "results": [
     {
       "id": "T1",
@@ -73,17 +73,28 @@
       "id": "T6",
       "desc": "Un evaluador no responde -> auditoría PARTIAL y nunca APPROVED pleno",
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
-      "status": "FAIL",
-      "evidence": "EPERM: operation not permitted, rename 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-ge7bJJ\\state.json.17324.tmp' -> 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-ge7bJJ\\state.json'"
+      "status": "PASS",
+      "evidence": {
+        "statuses": [
+          "TECHNICAL:success",
+          "COMPLETENESS:success",
+          "ADVERSARIAL:failed"
+        ],
+        "gate_notes": [
+          "2/3 evaluaciones: degradado a APPROVED_WITH_RESERVATIONS"
+        ]
+      }
     },
     {
-      "id": "CB1",
-      "desc": "Hallazgo: el circuit breaker es por proveedor y compartido entre agentes (un evaluador caído puede dejar sin proveedores al juez)",
+      "id": "T6b",
+      "desc": "T6 corregido: un evaluador caído abre Google y Groq, pero el Juez usa OpenRouter y la ejecución completa",
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
       "status": "PASS",
       "evidence": {
-        "failed_with": "All providers in chain [google -> groq -> ollama] failed for stage final_judge",
-        "recovered_after_cooldown": true
+        "google": "OPEN",
+        "groq": "OPEN",
+        "judge": "openrouter:openrouter/free",
+        "verdict": "APPROVED_WITH_RESERVATIONS"
       }
     },
     {
@@ -94,7 +105,7 @@
       "evidence": {
         "verdict": "APPROVED_WITH_RESERVATIONS",
         "gate_notes": [
-          "Error crítico de un evaluador sin resolver por el juez: máximo APPROVED_WITH_RESERVATIONS"
+          "R3: algún evaluador rechaza; aprobación plena no permitida"
         ]
       }
     },
@@ -105,7 +116,7 @@
       "status": "PASS",
       "evidence": {
         "gate_notes": [
-          "Error crítico confirmado por el juez: REJECTED"
+          "R1: error crítico confirmado por el juez -> REJECTED"
         ]
       }
     },
@@ -120,8 +131,12 @@
       "id": "T9",
       "desc": "Interrupción tras el Executor y recuperación sin repetir etapas completadas",
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
-      "status": "FAIL",
-      "evidence": "EPERM: operation not permitted, rename 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-JZswtw\\state.json.17324.tmp' -> 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-JZswtw\\state.json'"
+      "status": "PASS",
+      "evidence": {
+        "prompt_engineer_calls": 1,
+        "executor_calls": 1,
+        "resumed_from": "refiner"
+      }
     },
     {
       "id": "C1",
@@ -129,7 +144,7 @@
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
       "status": "PASS",
       "evidence": {
-        "council_wall_ms": 508,
+        "council_wall_ms": 505,
         "sequential_would_be_ms": 1500,
         "starts_ms": [
           0,

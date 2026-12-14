@@ -2,8 +2,34 @@
 
 const { parseAndValidateAgentOutput } = require('./json_validator');
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Motivo de cancelación de una señal (siempre un Error). */
+function abortReason(signal) {
+  const r = signal && signal.reason;
+  if (r instanceof Error) return r;
+  const e = new Error(r ? String(r) : 'Operation aborted');
+  e.name = 'AbortError';
+  return e;
+}
+
+/** Lanza el motivo de cancelación si la señal ya está abortada. */
+function throwIfAborted(signal) {
+  if (signal && signal.aborted) throw abortReason(signal);
+}
+
+/** Espera interrumpible: se rechaza de inmediato con el motivo de cancelación si la señal se aborta. */
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(abortReason(signal));
+    let onAbort;
+    const timer = setTimeout(() => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    if (signal) {
+      onAbort = () => { clearTimeout(timer); reject(abortReason(signal)); };
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  });
 }
 
 function parseRetryAfterMs(headerVal) {
@@ -29,9 +55,14 @@ function getApiKeyForProvider(providerName) {
 /**
  * Performs a single HTTP completion call to Google Gemini, Groq, OpenRouter, or Ollama.
  */
-async function callSingleProvider({ providerName, providerCfg, systemPrompt, userPrompt, maxTokens, timeoutMs }) {
+async function callSingleProvider({ providerName, providerCfg, systemPrompt, userPrompt, maxTokens, timeoutMs, signal = null }) {
+  // Cancelación externa (pérdida del lease): se comprueba antes de abrir la conexión y se enlaza al controlador del fetch.
+  throwIfAborted(signal);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+  const onExternalAbort = () => controller.abort(abortReason(signal));
+  if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
   const startedAt = Date.now();
 
   try {
@@ -151,7 +182,9 @@ async function callSingleProvider({ providerName, providerCfg, systemPrompt, use
       latencyMs: Date.now() - startedAt,
     };
   } catch (err) {
-    const isTimeout = err.name === 'TimeoutError' || err.name === 'AbortError';
+    // Cancelación externa (lease perdido): NO es un fallo del proveedor; se propaga sin contar contra cuota/circuit breaker.
+    if (signal && signal.aborted) throw abortReason(signal);
+    const isTimeout = timedOut || err.name === 'TimeoutError' || err.name === 'AbortError';
     return {
       ok: false,
       status: isTimeout ? 408 : 503,
@@ -161,6 +194,7 @@ async function callSingleProvider({ providerName, providerCfg, systemPrompt, use
     };
   } finally {
     clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -182,7 +216,9 @@ async function executeWithResilience({
   userPrompt,
   schema,
   maxTokens,
+  signal = null,
 }) {
+  throwIfAborted(signal);
   const backoff = config.execution.backoff_ms || [2000, 5000, 15000];
   const maxRetries = config.execution.max_retries ?? 3;
   const threshold = config.execution.circuit_breaker_threshold ?? 3;
@@ -193,9 +229,18 @@ async function executeWithResilience({
   const attemptsLog = [];
 
   for (const providerName of providerChain) {
+    throwIfAborted(signal);
     const providerCfg = config.providers[providerName];
     if (!providerCfg || !providerCfg.enabled) {
       attemptsLog.push({ provider: providerName, skipped: true, reason: 'provider_disabled' });
+      continue;
+    }
+
+    // Clave ausente = error de CONFIGURACIÓN: no consume cuota, no cuenta como fallo y no abre el circuit breaker.
+    if (['google', 'groq', 'openrouter'].includes(providerName) && !getApiKeyForProvider(providerName)) {
+      await store.appendEvent({ execution_id: executionId, stage, provider: providerName, model: providerCfg.model, event_type: 'provider_misconfigured',
+        message: `API key ausente para ${providerName}; proveedor omitido sin consumir cuota ni afectar el circuit breaker.` });
+      attemptsLog.push({ provider: providerName, skipped: true, reason: 'missing_api_key' });
       continue;
     }
 
@@ -236,6 +281,7 @@ async function executeWithResilience({
     // 3. Attempt loop with bounded retries + backoff
     let lastRetryAfterMs = 0;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      throwIfAborted(signal);
       // INTEGRACIÓN: reserva atómica de cuota (check + incremento en una sola operación).
       // Antes era leer -> sumar -> escribir, lo que perdía incrementos con evaluadores concurrentes.
       // Las llamadas fallidas también cuentan (OpenRouter las descuenta del límite diario).
@@ -255,7 +301,7 @@ async function executeWithResilience({
           event_type: 'retry_wait',
           message: `Waiting ${waitMs}ms before retry ${attempt}/${maxRetries} on ${providerName}.`,
         });
-        await sleep(waitMs);
+        await sleep(waitMs, signal);
         totalRetriesUsed++;
       }
 
@@ -266,7 +312,9 @@ async function executeWithResilience({
         userPrompt,
         maxTokens,
         timeoutMs,
+        signal,
       });
+      throwIfAborted(signal);
 
       if (!callRes.ok) {
         lastRetryAfterMs = callRes.retryAfterMs || 0;
@@ -348,5 +396,8 @@ async function executeWithResilience({
 
 module.exports = {
   executeWithResilience,
+  callSingleProvider,
+  sleep,
+  throwIfAborted,
   parseRetryAfterMs,
 };

@@ -65,18 +65,13 @@ module.exports = async function run() {
     const runs = await store.getEvaluatorRuns(id); assert.equal(runs.filter((x) => x.status === 'failed').length, 1);
     return { statuses: runs.map((x) => `${x.evaluator_role}:${x.status}`), gate_notes: r.final_result.gate_notes };
   });
-  await S.test('CB1', 'Hallazgo: el circuit breaker es por proveedor y compartido entre agentes (un evaluador caído puede dejar sin proveedores al juez)', cat, async () => {
+  await S.test('T6b', 'T6 corregido: un evaluador caído abre Google y Groq, pero el Juez usa OpenRouter y la ejecución completa', cat, async () => {
     const { store, id } = await fresh();
     mock.behave = ({ agent, role }) => (agent === 'council' && role === 'ADVERSARIAL' ? { status: 503 } : null);
-    let failed = null; try { await go(store, id); } catch (e) { failed = e.message; }
-    const row = await store.getExecution(id); const gh = await store.getProviderHealth('google'); const qh = await store.getProviderHealth('groq');
-    assert.ok(failed && /final_judge/.test(failed)); assert.equal(row.execution_status, 'failed');
-    assert.equal(gh.circuit_state, 'OPEN'); assert.equal(qh.circuit_state, 'OPEN');
-    // La recuperación manual tras el enfriamiento sí lo completa sin repetir etapas anteriores
-    await store.updateProviderHealth('google', { circuit_state: 'CLOSED', consecutive_failures: 0, opened_until: null });
-    await store.updateProviderHealth('groq', { circuit_state: 'CLOSED', consecutive_failures: 0, opened_until: null });
-    mock.behave = null; await store.resetFailed(id); const r = await go(store, id); assert.equal(r.execution_status, 'completed');
-    return { failed_with: failed, recovered_after_cooldown: true };
+    const r = await go(store, id);   // circuit breaker con umbral por defecto
+    const gh = await store.getProviderHealth('google'); const qh = await store.getProviderHealth('groq');
+    assert.equal(r.execution_status, 'completed'); assert.match(r.provider_used.final_judge, /^openrouter:/);
+    return { google: gh.circuit_state, groq: qh.circuit_state, judge: r.provider_used.final_judge, verdict: r.final_verdict };
   });
   await S.test('T7', 'Evaluadores contradictorios: se registran y el juez no puede aprobar por mayoría', cat, async () => {
     const { store, id } = await fresh();

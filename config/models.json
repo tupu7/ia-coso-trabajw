@@ -89,7 +89,7 @@
     },
     "final_judge": {
       "primary": "google",
-      "fallback": ["groq", "ollama"],
+      "fallback": ["groq", "openrouter", "ollama"],
       "max_tokens": 4096
     }
   },

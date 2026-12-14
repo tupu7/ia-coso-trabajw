@@ -19,7 +19,7 @@ module.exports = async function run() {
   const cat = 'integración local (gateway HTTP real, proveedores simulados, store en archivo; sin Docker/n8n)';
   const mock = await startMock(); mock.reset();
   const dataFile = tmpFile();
-  const mk = (extra = {}) => startGateway({ port: 0, internalPort: 0, env: { GATEWAY_MODE: 'standalone', DATA_FILE: dataFile, ...extra.env }, configOverrides: mock.overrides(), store: extra.store });
+  const mk = (extra = {}) => startGateway({ insecureNoAuth: true, port: 0, internalPort: 0, env: { DATA_FILE: dataFile, ...extra.env }, configOverrides: mock.overrides(), store: extra.store });
   let gw = await mk(); let P = gw.publicPort;
   const done = (id, port = P) => until(async () => { const r = await call(port, 'GET', `/jobs/status?id=${id}`); return r.body && r.body.status === 'completed' ? r : null; });
 
@@ -87,33 +87,6 @@ module.exports = async function run() {
     assert.equal(mock.count((c) => c.agent === 'prompt_engineer'), pe0); assert.equal(mock.count((c) => c.agent === 'executor'), ex0); assert.equal(mock.count((c) => c.agent === 'refiner'), rf0);
     return { repeated_stage_calls: 0, resumed_at: 'council' };
   });
-  await S.test('I1', 'Protocolo interno que usan los workflows de n8n: next -> stage -> ... -> done, con lease', cat, async () => {
-    mock.reset(); const store = createStore({ dataFilePath: dataFile });
-    const { execution } = await store.createOrGetExecution({ original_request: 'Tarea vía n8n', idempotency_key: 'int-n8n' }); const id = execution.execution_id; const I = gw.internalPort;
-    const steps = [];
-    for (let i = 0; i < 10; i++) {
-      const n = await call(I, 'POST', `/internal/executions/${id}/next`, { owner: 'n8n-1' }); assert.equal(n.status, 200);
-      if (i === 0) { const other = await call(I, 'POST', `/internal/executions/${id}/next`, { owner: 'n8n-2' }); assert.equal(other.body.lease, false); const s409 = await call(I, 'POST', '/internal/stages/prompt_engineer', { execution_id: id, owner: 'n8n-2' }); assert.equal(s409.status, 409); }
-      if (n.body.next_stage === 'done') break;
-      assert.equal(n.body.lease, true);
-      const s = await call(I, 'POST', `/internal/stages/${n.body.next_stage}`, { execution_id: id, owner: 'n8n-1' }); assert.equal(s.status, 200, s.raw); steps.push(n.body.next_stage);
-    }
-    assert.deepEqual(steps, ['prompt_engineer', 'executor', 'refiner', 'council', 'final_judge']);
-    assert.equal((await store.getExecution(id)).execution_status, 'completed');
-    const again = await call(I, 'POST', '/internal/stages/executor', { execution_id: id, owner: 'n8n-1' }); assert.equal(again.body.skipped, true);
-    return { steps };
-  });
-  await S.test('I2', 'stage-failed deja el job "interrupted" y libera el lease; /internal/interrupted lo lista tras la inactividad', cat, async () => {
-    const store = createStore({ dataFilePath: dataFile }); const I = gw.internalPort;
-    const { execution } = await store.createOrGetExecution({ original_request: 'Tarea con fallo de infra', idempotency_key: 'int-fail' }); const id = execution.execution_id;
-    await call(I, 'POST', `/internal/executions/${id}/next`, { owner: 'n8n-9' });
-    await call(I, 'POST', `/internal/executions/${id}/stage-failed`, { owner: 'n8n-9', error: 'ECONNRESET' });
-    assert.equal((await store.getExecution(id)).execution_status, 'interrupted'); assert.equal((await store.getExecution(id)).lease_owner, null);
-    await store.updateExecution(id, { updated_at: new Date(Date.now() - 600000).toISOString() });
-    // updateExecution toca updated_at; se fuerza el valor antiguo sobre el archivo
-    const fs = require('node:fs'); const db = JSON.parse(fs.readFileSync(dataFile, 'utf8')); db.agent_executions[id].updated_at = new Date(Date.now() - 600000).toISOString(); fs.writeFileSync(dataFile, JSON.stringify(db));
-    const l = await call(I, 'GET', '/internal/interrupted'); assert.ok(l.body.executions.some((e) => e.execution_id === id));
-  });
   await S.test('S1', 'Seguridad: CORS solo para orígenes configurados; sin cabeceras abiertas por defecto', cat, async () => {
     const r1 = await call(P, 'GET', '/health', undefined, { Origin: 'http://evil.example' }); assert.equal(r1.headers['access-control-allow-origin'], undefined);
     const g2 = await mk({ env: { CORS_ORIGINS: 'http://localhost:8080' } });
@@ -121,18 +94,14 @@ module.exports = async function run() {
     const r3 = await call(g2.publicPort, 'GET', '/health', undefined, { Origin: 'http://evil.example' }); assert.equal(r3.headers['access-control-allow-origin'], undefined);
     await g2.close(); assert.ok(!/GEMINI|GROQ|OPENROUTER|test-key/.test(JSON.stringify((await call(P, 'GET', '/jobs')).body)));
   });
-  await S.test('M1', 'Modo n8n: tras crear el job dispara el webhook mc-run; si n8n no responde el job queda "queued" (lo retoma la recuperación)', cat, async () => {
-    const hits = []; const fake = http.createServer((req, res) => { let b = ''; req.on('data', (c) => (b += c)); req.on('end', () => { hits.push({ url: req.url, body: JSON.parse(b || '{}') }); res.writeHead(200); res.end('{}'); }); });
-    await new Promise((r) => fake.listen(0, '127.0.0.1', r)); const fport = fake.address().port;
-    const g = await startGateway({ port: 0, internalPort: 0, env: { GATEWAY_MODE: 'n8n', N8N_BASE_URL: `http://127.0.0.1:${fport}` }, store: createStore({ dataFilePath: tmpFile() }) });
-    const r = await call(g.publicPort, 'POST', '/jobs', { request: 'vía n8n' }); assert.equal(r.status, 202); assert.equal(r.body.dispatched, true);
-    assert.equal(hits[0].url, '/webhook/mc-run'); assert.equal(hits[0].body.execution_id, r.body.execution_id);
-    const h = await call(g.publicPort, 'GET', '/health'); assert.equal(h.body.n8n, true);
-    await new Promise((r2) => fake.close(r2)); fake.closeAllConnections?.();
-    const r2 = await call(g.publicPort, 'POST', '/jobs', { request: 'n8n caído' }); assert.equal(r2.status, 202); assert.equal(r2.body.dispatched, false);
-    assert.equal((await call(g.publicPort, 'GET', `/jobs/status?id=${r2.body.execution_id}`)).body.status, 'queued');
-    assert.equal((await call(g.publicPort, 'GET', '/health')).body.status, 'degraded');
-    await g.close(); return { dispatched_payload: hits[0].body };
+  await S.test('I3', 'API interna para n8n (opción A): /internal/jobs, /status y /result ejecutan el pipeline completo en el gateway; no existen endpoints de etapas', cat, async () => {
+    mock.reset(); const I = gw.internalPort;
+    const c = await call(I, 'POST', '/internal/jobs', { request: 'Tarea desde n8n' }, { 'Idempotency-Key': 'int-1' }); assert.equal(c.status, 202); const id = c.body.execution_id;
+    await until(async () => { const r = await call(I, 'GET', `/internal/jobs/status?id=${id}`); return r.body && r.body.status === 'completed' ? r : null; });
+    const res = await call(I, 'GET', `/internal/jobs/result?id=${id}`); assert.equal(res.status, 200); assert.ok(res.body.final_result);
+    const dup = await call(I, 'POST', '/internal/jobs', { request: 'Tarea desde n8n' }, { 'Idempotency-Key': 'int-1' }); assert.equal(dup.status, 200); assert.equal(dup.body.duplicate, true);
+    assert.equal((await call(I, 'POST', '/internal/stages/executor', { execution_id: id })).status, 404); assert.equal((await call(I, 'POST', `/internal/executions/${id}/next`, {})).status, 404);
+    assert.equal(mock.count((x) => x.agent === 'prompt_engineer'), 1); return { final_verdict: res.body.final_verdict };
   });
   await gw.close(); await mock.close();
   return S.save();

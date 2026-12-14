@@ -2,7 +2,19 @@
 
 const { loadConfig, loadSchema } = require('./config_loader');
 const { buildAgentMessages } = require('./prompt_builder');
-const { executeWithResilience } = require('./provider_client');
+const { executeWithResilience, throwIfAborted } = require('./provider_client');
+const { LeaseLostError } = require('./store');
+
+/** Envuelve el store: toda escritura de la ejecución exige el fencing token vigente; si el lease se perdió, lanza LeaseLostError. */
+function fencedStore(store, fence) {
+  const guard = () => { if (fence.lost) throw new LeaseLostError(); };
+  return new Proxy(store, { get(t, p) {
+    if (p === 'updateExecution') return (id, patch) => { guard(); return t.updateExecution(id, patch, fence); };
+    if (p === 'saveEvaluatorRun') return (run) => { guard(); return t.saveEvaluatorRun(run, fence); };
+    if (p === 'appendEvent') return (event) => { guard(); return t.appendEvent(event, fence); };
+    const v = t[p]; return typeof v === 'function' ? v.bind(t) : v;
+  } });
+}
 
 // INTEGRACIÓN: el orquestador original (una sola función monolítica) se dividió en etapas
 // invocables por separado (runStage) para que los workflows de n8n puedan dirigirlas.
@@ -33,13 +45,14 @@ function nextStage(state) {
   return 'final_judge';
 }
 
-async function stagePromptEngineer({ executionId, store, config, state }) {
+async function stagePromptEngineer({ executionId, store, config, state, signal = null }) {
   await store.updateExecution(executionId, { current_stage: 'prompt_engineer' });
   const { systemPrompt, userPrompt } = buildAgentMessages('prompt_engineer', state);
   const res = await executeWithResilience({
     executionId, stage: 'prompt_engineer', providerChain: buildChain(config.agents.prompt_engineer),
     config, store, systemPrompt, userPrompt, schema: loadSchema('prompt_engineer.schema.json'),
     maxTokens: config.agents.prompt_engineer.max_tokens,
+    signal,
   });
   if (!res.ok) throw new Error(res.error);
   return store.updateExecution(executionId, {
@@ -51,13 +64,14 @@ async function stagePromptEngineer({ executionId, store, config, state }) {
   });
 }
 
-async function stageExecutor({ executionId, store, config, state }) {
+async function stageExecutor({ executionId, store, config, state, signal = null }) {
   await store.updateExecution(executionId, { current_stage: 'executor' });
   const { systemPrompt, userPrompt } = buildAgentMessages('executor', state);
   const res = await executeWithResilience({
     executionId, stage: 'executor', providerChain: buildChain(config.agents.executor),
     config, store, systemPrompt, userPrompt, schema: loadSchema('executor.schema.json'),
     maxTokens: config.agents.executor.max_tokens,
+    signal,
   });
   if (!res.ok) throw new Error(res.error);
   return store.updateExecution(executionId, {
@@ -67,13 +81,14 @@ async function stageExecutor({ executionId, store, config, state }) {
   });
 }
 
-async function stageRefiner({ executionId, store, config, state }) {
+async function stageRefiner({ executionId, store, config, state, signal = null }) {
   await store.updateExecution(executionId, { current_stage: 'refiner' });
   const { systemPrompt, userPrompt } = buildAgentMessages('refiner', state);
   const res = await executeWithResilience({
     executionId, stage: 'refiner', providerChain: buildChain(config.agents.refiner),
     config, store, systemPrompt, userPrompt, schema: loadSchema('refiner.schema.json'),
     maxTokens: config.agents.refiner.max_tokens,
+    signal,
   });
   const providerUsed = { ...(state.provider_used || {}) };
   const retries = (state.retry_count || 0) + res.retriesUsed;
@@ -98,7 +113,7 @@ async function stageRefiner({ executionId, store, config, state }) {
   });
 }
 
-async function stageCouncil({ executionId, store, config, state }) {
+async function stageCouncil({ executionId, store, config, state, signal = null }) {
   await store.updateExecution(executionId, { current_stage: 'council' });
   const existingRuns = await store.getEvaluatorRuns(executionId);
   const existingSuccessRoles = new Set(existingRuns.filter((r) => r.status === 'success').map((r) => r.evaluator_role));
@@ -108,15 +123,23 @@ async function stageCouncil({ executionId, store, config, state }) {
   const errorLogs = [...(state.error_logs || [])];
   let totalRetries = state.retry_count || 0;
 
-  // Tres evaluadores independientes en paralelo real (Promise.all). Cada uno persiste su propio resultado.
-  await Promise.all(evaluatorDefs.map(async (evalCfg) => {
+  // Tres evaluadores independientes en paralelo real. Cada uno persiste su propio resultado.
+  // Controlador hijo: se aborta si el padre se aborta (lease perdido) o si una rama falla, para que
+  // ninguna rama quede huérfana llamando a proveedores o escribiendo tras el fallo de otra.
+  const branchAbort = new AbortController();
+  const onParentAbort = () => branchAbort.abort(signal.reason);
+  if (signal) { if (signal.aborted) branchAbort.abort(signal.reason); else signal.addEventListener('abort', onParentAbort, { once: true }); }
+  const branchSignal = branchAbort.signal;
+  const branches = await Promise.allSettled(evaluatorDefs.map(async (evalCfg) => {
+    try {
+    throwIfAborted(branchSignal);
     if (existingSuccessRoles.has(evalCfg.role)) return;
     const key = `council_${evalCfg.role.toLowerCase()}`;
     const { systemPrompt, userPrompt } = buildAgentMessages('council_evaluator', state, { evaluator_role: evalCfg.role });
     const startedAt = new Date().toISOString();
     const res = await executeWithResilience({
       executionId, stage: key, providerChain: buildChain(evalCfg), config, store,
-      systemPrompt, userPrompt, schema: evalSchema, maxTokens: evalCfg.max_tokens,
+      systemPrompt, userPrompt, schema: evalSchema, maxTokens: evalCfg.max_tokens, signal: branchSignal,
     });
     totalRetries += res.retriesUsed;
     if (res.ok) {
@@ -137,7 +160,11 @@ async function stageCouncil({ executionId, store, config, state }) {
     }
     await store.appendEvent({ execution_id: executionId, stage: key, event_type: 'council_branch_finished',
       message: `${key} ${res.ok ? 'ok' : 'failed'}`, metadata: { started_at: startedAt, finished_at: new Date().toISOString() } });
+    } catch (err) { if (!branchSignal.aborted) branchAbort.abort(err); throw err; }
   }));
+  if (signal) signal.removeEventListener('abort', onParentAbort);
+  const rejected = branches.find((b) => b.status === 'rejected');
+  if (rejected) throw (signal && signal.aborted ? (signal.reason instanceof Error ? signal.reason : rejected.reason) : rejected.reason);
 
   const allRuns = await store.getEvaluatorRuns(executionId);
   const valid = allRuns.filter((r) => r.status === 'success' && r.parsed_json);
@@ -149,7 +176,34 @@ async function stageCouncil({ executionId, store, config, state }) {
   });
 }
 
-async function stageFinalJudge({ executionId, store, config, state }) {
+// ---------------- Política determinista del juez ----------------
+// Precedencia (de mayor a menor): R1 crítico confirmado => REJECTED; R2 mayoría estricta de evaluadores rechaza (incluye unanimidad) => REJECTED (el juez solo arbitra objeciones minoritarias);
+// R3 algún evaluador rechaza => nunca APPROVED; R4 hallazgo crítico sin resolver => nunca APPROVED.
+// Un hallazgo crítico está RESUELTO solo si confirmed_errors lo confirma, o disputed_findings contiene una entrada que lo referencia
+// (contención de texto o solapamiento de términos >= 60 %) y que aporta justificación (>= 40 caracteres). El juez nunca mejora el veredicto por encima de lo que estas reglas permiten.
+const MIN_JUSTIFICATION = 40;
+const norm = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+function refers(entry, finding) {
+  const a = norm(entry); const b = norm(finding); if (!a || !b) return false;
+  if (a.includes(b) || b.includes(a)) return true;
+  const ta = new Set(a.split(' ').filter((w) => w.length > 2)); const tb = b.split(' ').filter((w) => w.length > 2); if (!ta.size || !tb.length) return false;
+  return tb.filter((w) => ta.has(w)).length / tb.length >= 0.6;
+}
+function applyJudgePolicy({ validEvaluations, judgeOutput }) {
+  const notes = []; let v = judgeOutput.final_verdict;
+  const confirmed = (judgeOutput.confirmed_errors || []).map(String); const disputed = (judgeOutput.disputed_findings || []).map(String);
+  const findings = validEvaluations.flatMap((e, i) => (e.critical_errors || []).map((text) => ({ evaluator_index: i, text })));
+  for (const f of findings) f.status = confirmed.some((c) => refers(c, f.text)) ? 'confirmed' : disputed.some((d) => d.length >= MIN_JUSTIFICATION && refers(d, f.text)) ? 'disputed_justified' : 'unresolved';
+  const n = validEvaluations.length; const rejects = validEvaluations.filter((e) => e.verdict === 'REJECT').length;
+  if (findings.length > 0 && confirmed.length > 0 && v !== 'REJECTED') { v = 'REJECTED'; notes.push('R1: error crítico confirmado por el juez -> REJECTED'); }
+  if (findings.some((f) => f.status === 'confirmed') && v !== 'REJECTED') { v = 'REJECTED'; notes.push('R1: hallazgo crítico confirmado -> REJECTED'); }
+  if (n >= 2 && rejects * 2 > n && v !== 'REJECTED') { v = 'REJECTED'; notes.push('R2: la mayoría estricta de evaluadores rechaza; el juez no puede revertirlo'); }
+  if (rejects > 0 && v === 'APPROVED') { v = 'APPROVED_WITH_RESERVATIONS'; notes.push('R3: algún evaluador rechaza; aprobación plena no permitida'); }
+  if (findings.some((f) => f.status === 'unresolved') && v === 'APPROVED') { v = 'APPROVED_WITH_RESERVATIONS'; notes.push('R4: hallazgo crítico sin resolver con justificación verificable; aprobación plena no permitida'); }
+  return { verdict: v, notes, findings };
+}
+
+async function stageFinalJudge({ executionId, store, config, state, signal = null }) {
   await store.updateExecution(executionId, { current_stage: 'final_judge' });
   const allRuns = await store.getEvaluatorRuns(executionId);
   const validEvaluations = allRuns.filter((r) => r.status === 'success' && r.parsed_json).map((r) => r.parsed_json);
@@ -176,6 +230,7 @@ async function stageFinalJudge({ executionId, store, config, state }) {
     executionId, stage: 'final_judge', providerChain: buildChain(config.agents.final_judge),
     config, store, systemPrompt, userPrompt, schema: loadSchema('final_judge.schema.json'),
     maxTokens: config.agents.final_judge.max_tokens,
+    signal,
   });
   if (!judgeRes.ok) throw new Error(judgeRes.error);
 
@@ -196,26 +251,15 @@ async function stageFinalJudge({ executionId, store, config, state }) {
     judgeOutput.recommended_actions.push('Partial audit (2/3 evaluators); third evaluator failed.');
     gateNotes.push('2/3 evaluaciones: degradado a APPROVED_WITH_RESERVATIONS');
   }
-  const hasCritical = validEvaluations.some((e) => (e.critical_errors || []).length > 0);
-  const confirmed = (judgeOutput.confirmed_errors || []).length > 0;
-  if (hasCritical && confirmed && judgeOutput.final_verdict !== 'REJECTED') {
-    judgeOutput.final_verdict = 'REJECTED';
-    gateNotes.push('Error crítico confirmado por el juez: REJECTED');
-  }
-  // (5) Añadida: un crítico que el juez ni confirma ni refuta no puede terminar en aprobación plena.
-  if (hasCritical && !confirmed && (judgeOutput.disputed_findings || []).length === 0 && judgeOutput.final_verdict === 'APPROVED') {
-    judgeOutput.final_verdict = 'APPROVED_WITH_RESERVATIONS';
-    gateNotes.push('Error crítico de un evaluador sin resolver por el juez: máximo APPROVED_WITH_RESERVATIONS');
-  }
-  // (6) Añadida: evaluadores contradictorios quedan registrados (no se promedian).
-  const verdicts = validEvaluations.map((e) => e.verdict);
-  const contradiction = verdicts.includes('REJECT') && verdicts.some((v) => v !== 'REJECT');
+  const policy = applyJudgePolicy({ validEvaluations, judgeOutput });
+  judgeOutput.final_verdict = policy.verdict; gateNotes.push(...policy.notes);
+  const contradiction = validEvaluations.some((e) => e.verdict === 'REJECT') && validEvaluations.some((e) => e.verdict !== 'REJECT');
 
   return store.updateExecution(executionId, {
     final_verdict: judgeOutput.final_verdict,
     final_result: {
       ...judgeOutput, audit_policy_status: auditCompleteness, refinement_skipped: state.refinement_skipped,
-      evaluations_received: validEvaluations.length, evaluator_contradiction: contradiction, gate_notes: gateNotes,
+      evaluations_received: validEvaluations.length, evaluator_contradiction: contradiction, gate_notes: gateNotes, critical_findings: policy.findings,
     },
     audit_completeness: auditCompleteness, provider_used: providerUsed,
     retry_count: (state.retry_count || 0) + judgeRes.retriesUsed,
@@ -237,7 +281,9 @@ async function markFailed(store, executionId, stage, err) {
 }
 
 /** Ejecuta UNA etapa (idempotente: si ya estaba hecha devuelve el estado sin repetirla). */
-async function runStage({ executionId, stage, store, configOverrides = {} }) {
+async function runStage({ executionId, stage, store: rawStore, configOverrides = {}, fence = null, signal = null }) {
+  throwIfAborted(signal);
+  const store = fence ? fencedStore(rawStore, fence) : rawStore;
   const fn = STAGE_FNS[stage];
   if (!fn) throw new Error(`Unknown stage: ${stage}`);
   const config = loadConfig(configOverrides);
@@ -246,9 +292,10 @@ async function runStage({ executionId, stage, store, configOverrides = {} }) {
   if (nextStage(state) !== stage) return { state, skipped: true };
   if (state.execution_status !== 'processing') state = await store.updateExecution(executionId, { execution_status: 'processing' });
   try {
-    state = await fn({ executionId, store, config, state });
+    state = await fn({ executionId, store, config, state, signal });
     return { state, skipped: false };
   } catch (err) {
+    if (err.name === 'LeaseLostError' || (signal && signal.aborted)) throw (signal?.reason || err); // propietario antiguo: NO escribe ni marca failed
     await markFailed(store, executionId, stage, err);
     throw err;
   }
@@ -258,17 +305,19 @@ async function runStage({ executionId, stage, store, configOverrides = {} }) {
  * Ejecuta o reanuda una ejecución completa desde su última etapa persistida.
  * Contrato original conservado (incluye testHooks.abortAfterStage).
  */
-async function runOrResumeExecution({ executionId, store, configOverrides = {}, testHooks = {} }) {
+async function runOrResumeExecution({ executionId, store, configOverrides = {}, testHooks = {}, fence = null, signal = null }) {
   let state = await store.getExecution(executionId);
   if (!state) throw new Error(`Execution ${executionId} does not exist`);
   if (state.execution_status === 'completed') return state;
   for (let guard = 0; guard < 10; guard++) {
     const stage = nextStage(state);
     if (stage === 'done') return state;
-    ({ state } = await runStage({ executionId, stage, store, configOverrides }));
+    throwIfAborted(signal);
+    if (fence && fence.lost) throw new LeaseLostError();
+    ({ state } = await runStage({ executionId, stage, store, configOverrides, fence, signal }));
     const hookKey = stage === 'final_judge' ? null : stage;
     if (hookKey && testHooks.abortAfterStage === hookKey) {
-      await store.updateExecution(executionId, { execution_status: 'interrupted' });
+      await (fence ? fencedStore(store, fence) : store).updateExecution(executionId, { execution_status: 'interrupted' });
       const err = new Error(`Simulated crash after ${hookKey}`);
       err.simulatedCrash = true;
       throw err;
@@ -277,4 +326,4 @@ async function runOrResumeExecution({ executionId, store, configOverrides = {}, 
   return state;
 }
 
-module.exports = { runOrResumeExecution, runStage, nextStage, getAuditCompleteness, STAGES };
+module.exports = { applyJudgePolicy, fencedStore, runOrResumeExecution, runStage, nextStage, getAuditCompleteness, STAGES };

@@ -1,0 +1,30 @@
+{
+  "generated_at": "2026-12-13T01:34:15.230Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "K1",
+      "desc": "Sin GROQ_API_KEY: Groq se omite sin llamadas, sin cuota, sin fallos y sin abrir el circuito; el resto de proveedores completa la ejecución",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "groq": {
+          "calls": 0,
+          "daily_requests": 0,
+          "failures": 0,
+          "circuit": "CLOSED"
+        },
+        "misconfigured_events": 2
+      }
+    },
+    {
+      "id": "K2",
+      "desc": "Sin ninguna clave: la etapa falla con error claro y no toca cuotas ni circuitos de ningún proveedor",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "http_calls": 0
+      }
+    }
+  ]
+}

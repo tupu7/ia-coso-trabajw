@@ -1,3 +1,4 @@
+const { runMigrations } = require('./migration_runner');
 'use strict';
 
 const fs = require('node:fs');
@@ -12,6 +13,15 @@ function todayIsoDate() {
  * Atomic file-backed persistence store implementing the exact schema of db/init/01_schema.sql.
  * Used for standalone mode and automated fault/restart persistence tests without needing Docker.
  */
+class LeaseLostError extends Error {
+  constructor(message = 'Lease perdido: este proceso ya no es el propietario de la ejecución') { super(message); this.name = 'LeaseLostError'; this.code = 'LEASE_LOST'; }
+}
+
+// Comprueba el fencing token: propietario + token + lease vigente. Se usa en TODA escritura crítica.
+function fenceOk(row, fence) {
+  return !!row && row.lease_owner === fence.owner && Number(row.lease_epoch) === Number(fence.token) && row.lease_until && Date.parse(row.lease_until) > Date.now();
+}
+
 class FilePersistenceStore {
   constructor(filePath) {
     this.filePath = filePath;
@@ -74,9 +84,12 @@ class FilePersistenceStore {
       final_verdict: null,
       final_result: null,
       execution_status: 'queued',
-      lease_epoch: 0,
       current_stage: 'initialized',
       retry_count: 0,
+      recovery_attempts: 0,
+      max_recovery_attempts: 3,
+      next_attempt_at: null,
+      last_recovery_error: null,
       provider_used: {},
       error_logs: [],
       refinement_skipped: false,
@@ -104,17 +117,19 @@ class FilePersistenceStore {
       .slice(0, limit);
   }
 
-  async updateExecution(execution_id, patch) {
+  async updateExecution(execution_id, patch, fence = null) {
     const db = this._read();
     const row = db.agent_executions[execution_id];
     if (!row) throw new Error(`Execution not found: ${execution_id}`);
+    if (fence && !fenceOk(row, fence)) throw new LeaseLostError();
     Object.assign(row, patch, { updated_at: new Date().toISOString() });
     this._write(db);
     return row;
   }
 
-  async saveEvaluatorRun(run) {
+  async saveEvaluatorRun(run, fence = null) {
     const db = this._read();
+    if (fence && !fenceOk(db.agent_executions[run.execution_id], fence)) throw new LeaseLostError();
     if (!db.evaluator_runs[run.execution_id]) {
       db.evaluator_runs[run.execution_id] = {};
     }
@@ -131,8 +146,12 @@ class FilePersistenceStore {
     return Object.values(map);
   }
 
-  async appendEvent(event) {
+  async appendEvent(event, fence = null) {
     const db = this._read();
+    if (fence) {
+      const row = db.agent_executions[event.execution_id];
+      if (!fenceOk(row, fence)) throw new LeaseLostError();
+    }
     db.execution_events.push({
       event_id: db.execution_events.length + 1,
       ...event,
@@ -188,10 +207,13 @@ class FilePersistenceStore {
 
   async findInterruptedExecutions({ staleSec = 0 } = {}) {
     const db = this._read();
+    const now = Date.now();
     return Object.values(db.agent_executions).filter((e) =>
       ['queued', 'processing', 'interrupted'].includes(e.execution_status) &&
-      (!e.lease_until || Date.parse(e.lease_until) < Date.now()) &&
-      Date.now() - Date.parse(e.updated_at) >= staleSec * 1000
+      e.recovery_attempts < (e.max_recovery_attempts ?? 3) &&
+      (!e.next_attempt_at || Date.parse(e.next_attempt_at) <= now) &&
+      (!e.lease_until || Date.parse(e.lease_until) < now) &&
+      now - Date.parse(e.updated_at) >= staleSec * 1000
     );
   }
 
@@ -236,20 +258,28 @@ class FilePersistenceStore {
     const row = db.agent_executions[execution_id];
     if (!row || row.execution_status === 'completed') return null;
     if (!['queued', 'processing', 'interrupted'].includes(row.execution_status)) return null;
-    const free = !row.lease_until || Date.parse(row.lease_until) < Date.now() || row.lease_owner === owner;
+    const valid = row.lease_until && Date.parse(row.lease_until) >= Date.now();
+    const free = !valid || row.lease_owner === owner;
     if (!free) return null;
+    // Nuevo término de propiedad => nuevo fencing token; la renovación del mismo propietario con lease vigente lo conserva
+    if (!(valid && row.lease_owner === owner)) row.lease_epoch = Number(row.lease_epoch || 0) + 1;
     row.lease_owner = owner;
-    row.lease_epoch = (row.lease_epoch || 0) + 1;
     row.lease_until = new Date(Date.now() + ttlSec * 1000).toISOString();
     row.updated_at = new Date().toISOString();
     this._write(db);
     return row;
   }
 
-  async releaseLease(execution_id, owner) {
+  async releaseLease(execution_id, owner, fenceEpoch = null) {
     const db = this._read();
     const row = db.agent_executions[execution_id];
-    if (row && row.lease_owner === owner) { row.lease_owner = null; row.lease_until = null; this._write(db); }
+    if (!row) return;
+    if (row.lease_owner !== owner || (fenceEpoch !== null && fenceEpoch !== undefined && Number(row.lease_epoch) !== Number(fenceEpoch))) {
+      throw new LeaseLostError('No se puede liberar el lease: propietario o epoch de fencing inválido');
+    }
+    row.lease_owner = null;
+    row.lease_until = null;
+    this._write(db);
   }
 
   async resetFailed(execution_id) {
@@ -315,7 +345,7 @@ class PostgresPersistenceStore {
     return res.rows;
   }
 
-  async updateExecution(execution_id, patch) {
+  async updateExecution(execution_id, patch, fence = null) {
     const jsonFields = new Set([
       'optimized_prompt',
       'constraints',
@@ -330,16 +360,30 @@ class PostgresPersistenceStore {
     const keys = Object.keys(patch);
     const sets = keys.map((k, idx) => `${k} = $${idx + 2}${jsonFields.has(k) ? '::jsonb' : ''}`);
     const values = keys.map((k) => (jsonFields.has(k) ? JSON.stringify(patch[k]) : patch[k]));
+    const n = keys.length + 2;
+    const fenceSql = fence ? ` AND lease_owner = $${n} AND lease_epoch = $${n + 1} AND lease_until > NOW()` : '';
     const res = await this.pool.query(
-      `UPDATE agent_executions SET ${sets.join(', ')} WHERE execution_id = $1 RETURNING *`,
-      [execution_id, ...values]
+      `UPDATE agent_executions SET ${sets.join(', ')} WHERE execution_id = $1${fenceSql} RETURNING *`,
+      [execution_id, ...values, ...(fence ? [fence.owner, fence.token] : [])]
     );
-    if (res.rows.length === 0) throw new Error(`Execution not found: ${execution_id}`);
+    if (res.rows.length === 0) { if (fence) throw new LeaseLostError(); throw new Error(`Execution not found: ${execution_id}`); }
     return res.rows[0];
   }
 
-  async saveEvaluatorRun(run) {
-    await this.pool.query(
+  async saveEvaluatorRun(run, fence = null) {
+    if (!fence) return this._insertRun(this.pool, run);
+    // El FOR SHARE bloquea cualquier toma de lease concurrente (UPDATE) hasta el COMMIT: no hay ventana entre comprobar y escribir.
+    const c = await this.pool.connect();
+    try {
+      await c.query('BEGIN');
+      const ok = await c.query('SELECT 1 FROM agent_executions WHERE execution_id = $1 AND lease_owner = $2 AND lease_epoch = $3 AND lease_until > NOW() FOR SHARE', [run.execution_id, fence.owner, fence.token]);
+      if (!ok.rows.length) { await c.query('ROLLBACK'); throw new LeaseLostError(); }
+      await this._insertRun(c, run); await c.query('COMMIT');
+    } catch (e) { try { await c.query('ROLLBACK'); } catch {} throw e; } finally { c.release(); }
+  }
+
+  async _insertRun(client, run) {
+    await client.query(
       `INSERT INTO evaluator_runs
          (execution_id, evaluator_role, provider, model, status, overall_score, verdict, parsed_json, error_message, latency_ms)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
@@ -375,21 +419,67 @@ class PostgresPersistenceStore {
     return res.rows;
   }
 
-  async appendEvent(event) {
-    await this.pool.query(
-      `INSERT INTO execution_events (execution_id, stage, provider, model, event_type, http_status, message, metadata)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
-      [
-        event.execution_id,
-        event.stage,
-        event.provider ?? null,
-        event.model ?? null,
-        event.event_type,
-        event.http_status ?? null,
-        event.message,
-        JSON.stringify(event.metadata || {}),
-      ]
-    );
+  async appendEvent(event, fence = null) {
+    if (!fence) {
+      await this.pool.query(
+        `INSERT INTO execution_events (execution_id, stage, provider, model, event_type, http_status, message, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+        [
+          event.execution_id,
+          event.stage,
+          event.provider ?? null,
+          event.model ?? null,
+          event.event_type,
+          event.http_status ?? null,
+          event.message,
+          JSON.stringify(event.metadata || {}),
+        ]
+      );
+      return;
+    }
+
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const lockRes = await client.query(
+        'SELECT lease_owner, lease_epoch, lease_until FROM agent_executions WHERE execution_id = $1 FOR UPDATE',
+        [event.execution_id]
+      );
+      if (!lockRes.rows.length) {
+        await client.query('ROLLBACK');
+        throw new LeaseLostError(`Execution not found: ${event.execution_id}`);
+      }
+      const row = lockRes.rows[0];
+      const valid = row.lease_owner === fence.owner &&
+                    Number(row.lease_epoch) === Number(fence.token) &&
+                    row.lease_until &&
+                    new Date(row.lease_until).getTime() > Date.now();
+      if (!valid) {
+        await client.query('ROLLBACK');
+        throw new LeaseLostError();
+      }
+
+      await client.query(
+        `INSERT INTO execution_events (execution_id, stage, provider, model, event_type, http_status, message, metadata)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+        [
+          event.execution_id,
+          event.stage,
+          event.provider ?? null,
+          event.model ?? null,
+          event.event_type,
+          event.http_status ?? null,
+          event.message,
+          JSON.stringify(event.metadata || {}),
+        ]
+      );
+      await client.query('COMMIT');
+    } catch (e) {
+      try { await client.query('ROLLBACK'); } catch {}
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 
   async getEvents(execution_id) {
@@ -447,8 +537,7 @@ class PostgresPersistenceStore {
 
   // ---- Integración: operaciones atómicas en una sola sentencia SQL ----
   async ensureSchema() {
-    await this.pool.query('ALTER TABLE agent_executions ADD COLUMN IF NOT EXISTS lease_owner TEXT');
-    await this.pool.query('ALTER TABLE agent_executions ADD COLUMN IF NOT EXISTS lease_until TIMESTAMPTZ');
+    await runMigrations(this.pool);
   }
 
   async reserveProviderCall(provider, dailyLimit = null) {
@@ -490,15 +579,27 @@ class PostgresPersistenceStore {
 
   async acquireLease(execution_id, owner, ttlSec = 600) {
     const res = await this.pool.query(
-      `UPDATE agent_executions SET lease_owner = $2, lease_until = NOW() + make_interval(secs => $3::int)
+      `UPDATE agent_executions SET
+         lease_epoch = CASE WHEN lease_owner = $2 AND lease_until >= NOW() THEN lease_epoch ELSE lease_epoch + 1 END,
+         lease_owner = $2, lease_until = NOW() + make_interval(secs => $3::int)
        WHERE execution_id = $1 AND execution_status IN ('queued','processing','interrupted')
          AND (lease_until IS NULL OR lease_until < NOW() OR lease_owner = $2)
        RETURNING *`, [execution_id, owner, ttlSec]);
     return res.rows[0] || null;
   }
 
-  async releaseLease(execution_id, owner) {
-    await this.pool.query('UPDATE agent_executions SET lease_owner = NULL, lease_until = NULL WHERE execution_id = $1 AND lease_owner = $2', [execution_id, owner]);
+  async releaseLease(execution_id, owner, fenceEpoch = null) {
+    if (fenceEpoch !== null && fenceEpoch !== undefined) {
+      await this.pool.query(
+        'UPDATE agent_executions SET lease_owner = NULL, lease_until = NULL WHERE execution_id = $1 AND lease_owner = $2 AND lease_epoch = $3',
+        [execution_id, owner, fenceEpoch]
+      );
+    } else {
+      await this.pool.query(
+        'UPDATE agent_executions SET lease_owner = NULL, lease_until = NULL WHERE execution_id = $1 AND lease_owner = $2',
+        [execution_id, owner]
+      );
+    }
   }
 
   async resetFailed(execution_id) {
@@ -518,6 +619,7 @@ function createStore({ postgresPool = null, dataFilePath = null } = {}) {
 }
 
 module.exports = {
+  LeaseLostError,
   FilePersistenceStore,
   PostgresPersistenceStore,
   createStore,

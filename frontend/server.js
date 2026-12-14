@@ -1,10 +1,7 @@
 'use strict';
 /**
- * Gateway asíncrono local (puerto público 8080 + puerto interno 8081 solo para n8n).
- *  - API pública: POST /jobs, GET /jobs/status?id=, GET /jobs/result?id=, GET /jobs, GET /health, POST /recover
- *  - API interna (red Docker, NO publicada): etapas del motor src/ que los workflows de n8n invocan.
- * GATEWAY_MODE=n8n        -> tras crear un job dispara el webhook de n8n (workflow 00 Main Orchestrator)
- * GATEWAY_MODE=standalone -> ejecuta el motor en proceso (pruebas sin Docker, store en archivo)
+ * Gateway HTTP (opción A): API pública (dashboard/backend) e interna (n8n), autenticadas con tokens distintos.
+ * El motor de src/ ejecuta el pipeline COMPLETO dentro del gateway (lease + fencing + heartbeat). n8n solo inicia trabajos, consulta estado y resultados y dispara la recuperación.
  */
 const http = require('node:http');
 const fs = require('node:fs');
@@ -17,10 +14,37 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BODY = 256 * 1024;
 const MAX_REQUEST_CHARS = 50000;
 
+
+// ---------------- Seguridad ----------------
+const crypto_ = require('node:crypto');
+const PLACEHOLDER = /change_?me|changeme|example|placeholder|your[_-]?(token|key|password|secret)/i;
+/** Fail-fast: valida secretos obligatorios. Los mensajes nombran variables, NUNCA valores. */
+function validateSecrets(env) {
+  const bad = [];
+  for (const k of ['GATEWAY_API_TOKEN', 'INTERNAL_API_TOKEN']) {
+    const v = env[k] || '';
+    if (!v) bad.push(`${k} es obligatoria`); else if (v.length < 32) bad.push(`${k} debe tener al menos 32 caracteres`); else if (PLACEHOLDER.test(v)) bad.push(`${k} contiene un valor de ejemplo`);
+  }
+  if (env.GATEWAY_API_TOKEN && env.GATEWAY_API_TOKEN === env.INTERNAL_API_TOKEN) bad.push('GATEWAY_API_TOKEN e INTERNAL_API_TOKEN deben ser distintos');
+  const dashPassHash = env.DASHBOARD_PASSWORD_HASH || '';
+  const dashPass = env.DASHBOARD_PASSWORD || '';
+  if (!dashPassHash && !dashPass) {
+    bad.push('DASHBOARD_PASSWORD_HASH o DASHBOARD_PASSWORD es obligatorio');
+  } else if (dashPass && (dashPass.length < 16 || PLACEHOLDER.test(dashPass))) {
+    bad.push('DASHBOARD_PASSWORD es débil o contiene un valor de ejemplo (mínimo 16 caracteres)');
+  }
+  if (env.DATABASE_URL) { try { const pw = decodeURIComponent(new URL(env.DATABASE_URL).password || ''); if (pw.length < 16 || PLACEHOLDER.test(pw)) bad.push('la contraseña de DATABASE_URL es débil o de ejemplo'); } catch { bad.push('DATABASE_URL inválida'); } }
+  if (bad.length) { const e = new Error('Configuración de seguridad inválida: ' + bad.join('; ')); e.code = 'INSECURE_CONFIG'; throw e; }
+}
+const sha = (v) => crypto_.createHash('sha256').update(String(v)).digest();
+const tokenEq = (given, expected) => crypto_.timingSafeEqual(sha(given), sha(expected));   // comparación en tiempo constante
+const hostOf = (h) => { const v = String(h || '').trim().toLowerCase(); return v.startsWith('[') ? v.slice(0, v.indexOf(']') + 1) : v.split(':')[0]; };
+const list = (v, d) => String(v || d).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+
 async function startGateway(opts = {}) {
   const env = { ...process.env, ...opts.env };
-  const mode = env.GATEWAY_MODE || 'standalone';
-  const n8nBase = (env.N8N_BASE_URL || 'http://n8n:5678').replace(/\/$/, '');
+  if (!opts.insecureNoAuth) validateSecrets(env);   // sin tokens válidos el gateway NO arranca
+  const pubHosts = list(env.ALLOWED_HOSTS, 'localhost,127.0.0.1,[::1]'); const intHosts = list(env.INTERNAL_ALLOWED_HOSTS, 'gateway,localhost,127.0.0.1');
   const corsOrigins = (env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
   const staleSec = Number(env.RECOVERY_STALE_SEC || 120);
   const configOverrides = opts.configOverrides || {};
@@ -28,7 +52,7 @@ async function startGateway(opts = {}) {
   let pool = null;
   let store;
   if (opts.store) store = opts.store;
-  else if (mode === 'standalone' || !env.DATABASE_URL) store = createStore({ dataFilePath: env.DATA_FILE });
+  else if (!env.DATABASE_URL) store = createStore({ dataFilePath: env.DATA_FILE });
   else {
     const { Pool } = require('pg');
     pool = new Pool({ connectionString: env.DATABASE_URL, max: 10 });
@@ -37,6 +61,56 @@ async function startGateway(opts = {}) {
   await store.ensureSchema();
 
   const log = (level, msg, extra = {}) => console[level === 'error' ? 'error' : 'log'](JSON.stringify({ t: new Date().toISOString(), level, msg, ...extra }));
+
+  // ---------------- Sesiones y Autenticación del Dashboard ----------------
+  const sessions = new Map(); // sessionId -> { createdAt, expiresAt, csrfToken, ip }
+  const loginAttempts = new Map(); // ip -> { count, lockedUntil }
+  const SESSION_TTL_MS = Number(env.SESSION_TTL_MS || 8 * 3600 * 1000); // 8 hours
+  const MAX_LOGIN_ATTEMPTS = 5;
+  const LOCKOUT_MS = 15 * 60 * 1000; // 15 minutes
+
+  // Password hash setup
+  let storedPasswordHash = env.DASHBOARD_PASSWORD_HASH || '';
+  if (!storedPasswordHash && env.DASHBOARD_PASSWORD) {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = crypto.scryptSync(env.DASHBOARD_PASSWORD, salt, 64).toString('hex');
+    storedPasswordHash = `${salt}:${hash}`;
+  }
+  function verifyPassword(password) {
+    if (!storedPasswordHash) return false;
+    try {
+      const [salt, hash] = storedPasswordHash.split(':');
+      if (!salt || !hash) return false;
+      const computed = crypto.scryptSync(password, salt, 64).toString('hex');
+      return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(computed, 'hex'));
+    } catch {
+      return false;
+    }
+  }
+
+  function parseCookies(req) {
+    const list = {};
+    const rc = req.headers.cookie;
+    if (rc && typeof rc === 'string') {
+      rc.split(';').forEach((cookie) => {
+        const parts = cookie.split('=');
+        list[parts.shift().trim()] = decodeURIComponent(parts.join('='));
+      });
+    }
+    return list;
+  }
+
+  function getClientIp(req) {
+    return req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
+  }
+
+  // Cleanup expired sessions periodically
+  setInterval(() => {
+    const now = Date.now();
+    for (const [id, s] of sessions.entries()) {
+      if (s.expiresAt < now) sessions.delete(id);
+    }
+  }, 60000);
 
   // ---------------- utilidades ----------------
   const send = (req, res, code, body, headers = {}) => {
@@ -72,30 +146,57 @@ async function startGateway(opts = {}) {
   });
 
   // ---------------- ejecución ----------------
+  const LEASE_SEC = Number(env.LEASE_SEC || 120);
+  // Heartbeat con fencing: si la renovación falla/otro propietario toma el lease, la ejecución se marca como perdida y deja de escribir.
+  function startHeartbeat(id, fence, abortController) {
+    let lastOk = Date.now();
+    const t = setInterval(async () => {
+      try {
+        const r = await store.acquireLease(id, fence.owner, LEASE_SEC);
+        if (!r || Number(r.lease_epoch) !== fence.token) {
+          fence.lost = true;
+          if (abortController) abortController.abort(new Error('Lease lost'));
+          clearInterval(t);
+          log('error', 'lease_lost', { id });
+        } else {
+          lastOk = Date.now();
+        }
+      } catch {
+        if (Date.now() - lastOk > LEASE_SEC * 1000) {
+          fence.lost = true;
+          if (abortController) abortController.abort(new Error('Lease lost unrenewable'));
+          clearInterval(t);
+          log('error', 'lease_lost_unrenewable', { id });
+        }
+      }
+    }, Math.max(100, (LEASE_SEC * 1000) / 3));
+    return () => clearInterval(t);
+  }
   const running = new Set(); // solo para modo standalone
+  const activeRuns = new Map(); // id -> AbortController de la ejecución en curso (para cancelación y apagado)
   async function runStandalone(id) {
     if (running.has(id)) return;
     running.add(id);
     const owner = `standalone-${process.pid}-${crypto.randomUUID()}`;
     try {
-      if (!(await store.acquireLease(id, owner, 600))) return;
-      const hb = setInterval(() => store.acquireLease(id, owner, 600).catch(() => {}), 60000);
-      try { await runOrResumeExecution({ executionId: id, store, configOverrides }); } finally { clearInterval(hb); }
+      const row = await store.acquireLease(id, owner, LEASE_SEC); if (!row) return;
+      const fence = { owner, token: Number(row.lease_epoch), lost: false };
+      // AbortController de la ejecución: el heartbeat lo aborta al perder el lease y la señal se propaga
+      // runOrResumeExecution -> runStage -> etapa -> executeWithResilience -> callSingleProvider -> fetch.
+      const abortController = new AbortController();
+      activeRuns.set(id, abortController);
+      const stop = startHeartbeat(id, fence, abortController);
+      try { await runOrResumeExecution({ executionId: id, store, configOverrides, fence, signal: abortController.signal }); }
+      finally { stop(); activeRuns.delete(id); }
     } catch (e) {
-      if (!e.simulatedCrash) log('error', 'standalone_run_failed', { id, error: e.message });
+      if (e.simulatedCrash) { /* fallo simulado en pruebas */ }
+      else if (e.name === 'LeaseLostError' || /^Lease lost/.test(e.message || '')) log('warn', 'standalone_run_cancelled_lease_lost', { id, error: e.message });
+      else log('error', 'standalone_run_failed', { id, error: e.message });
     } finally { running.delete(id); await store.releaseLease(id, owner).catch(() => {}); }
   }
   async function dispatch(id) {
-    if (mode === 'standalone') { setImmediate(() => runStandalone(id)); return { dispatched: true }; }
-    try {
-      const r = await fetch(`${n8nBase}/webhook/mc-run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ execution_id: id }), signal: AbortSignal.timeout(8000) });
-      if (!r.ok) throw new Error(`n8n respondió HTTP ${r.status}`);
-      return { dispatched: true };
-    } catch (e) {
-      log('error', 'dispatch_failed', { id, error: e.message });
-      await store.appendEvent({ execution_id: id, stage: 'dispatch', event_type: 'dispatch_failed', message: e.message }).catch(() => {});
-      return { dispatched: false, error: e.message }; // el job queda 'queued': el workflow de recuperación lo retomará
-    }
+    setImmediate(() => runStandalone(id));   // el motor ejecuta el pipeline completo; n8n NUNCA dirige las etapas
+    return { dispatched: true };
   }
 
   // ---------------- API pública ----------------
@@ -103,7 +204,58 @@ async function startGateway(opts = {}) {
     const url = new URL(req.url, 'http://x');
     const route = `${req.method} ${url.pathname}`;
     try {
-      if (req.method === 'OPTIONS') return send(req, res, 204, '', { 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type,Idempotency-Key' });
+      if (req.method === 'OPTIONS') return send(req, res, 204, '', { 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type,Idempotency-Key,X-CSRF-Token' });
+      
+      // Rutas de Autenticación de Dashboard
+      if (route === 'GET /auth/session') {
+        const cookies = parseCookies(req);
+        const sessId = cookies.session;
+        const sess = sessId ? sessions.get(sessId) : null;
+        const authenticated = !!(sess && sess.expiresAt > Date.now());
+        return send(req, res, 200, { authenticated, csrfToken: authenticated ? sess.csrfToken : null });
+      }
+
+      if (route === 'POST /auth/login') {
+        const ip = getClientIp(req);
+        const attempt = loginAttempts.get(ip) || { count: 0, lockedUntil: 0 };
+        const now = Date.now();
+        if (attempt.lockedUntil > now) {
+          const waitMin = Math.ceil((attempt.lockedUntil - now) / 60000);
+          return send(req, res, 429, { error: `Demasiados intentos fallidos. Inténtelo de nuevo en ${waitMin} minutos.` });
+        }
+        const body = await readBody(req);
+        const password = typeof body.password === 'string' ? body.password : '';
+        if (!verifyPassword(password)) {
+          attempt.count += 1;
+          if (attempt.count >= MAX_LOGIN_ATTEMPTS) {
+            attempt.lockedUntil = now + LOCKOUT_MS;
+            attempt.count = 0;
+          }
+          loginAttempts.set(ip, attempt);
+          return send(req, res, 401, { error: 'Credenciales inválidas' });
+        }
+        loginAttempts.delete(ip);
+        const sessId = crypto.randomUUID();
+        const csrfToken = crypto.randomUUID();
+        const expiresAt = now + SESSION_TTL_MS;
+        sessions.set(sessId, { createdAt: now, expiresAt, csrfToken, ip });
+
+        const isSecure = req.headers['x-forwarded-proto'] === 'https' || req.socket.encrypted;
+        const cookieOpts = `session=${sessId}; Path=/; HttpOnly; SameSite=Strict${isSecure ? '; Secure' : ''}`;
+        res.setHeader('Set-Cookie', cookieOpts);
+        return send(req, res, 200, { ok: true, csrfToken });
+      }
+
+      if (route === 'POST /auth/logout') {
+        const cookies = parseCookies(req);
+        const sessId = cookies.session;
+        if (sessId) sessions.delete(sessId);
+        const isSecure = req.headers['x-forwarded-proto'] === 'https' || req.socket.encrypted;
+        const cookieOpts = `session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0${isSecure ? '; Secure' : ''}`;
+        res.setHeader('Set-Cookie', cookieOpts);
+        return send(req, res, 200, { ok: true });
+      }
+
       if (route === 'GET /' || route === 'GET /index.html') {
         const html = fs.readFileSync(path.join(__dirname, 'index.html'));
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'", 'X-Content-Type-Options': 'nosniff' });
@@ -138,10 +290,7 @@ async function startGateway(opts = {}) {
       }
       if (route === 'GET /health') {
         let db = false; try { db = await store.healthCheck(); } catch { db = false; }
-        let n8n = null;
-        if (mode === 'n8n') { try { n8n = (await fetch(`${n8nBase}/healthz`, { signal: AbortSignal.timeout(2500) })).ok; } catch { n8n = false; } }
-        const ok = db && (n8n === null || n8n);
-        return send(req, res, db ? 200 : 503, { status: ok ? 'ok' : 'degraded', mode, db, n8n });
+        return send(req, res, db ? 200 : 503, { status: db ? 'ok' : 'degraded', db });
       }
       if (route === 'POST /recover') {
         const id = url.searchParams.get('id');
@@ -169,45 +318,8 @@ async function startGateway(opts = {}) {
     const url = new URL(req.url, 'http://x');
     const route = `${req.method} ${url.pathname}`;
     try {
-      let m;
-      if ((m = url.pathname.match(/^\/internal\/executions\/([^/]+)\/(next|stage-failed)$/)) && req.method === 'POST') {
-        const id = m[1]; if (!UUID.test(id)) return send(req, res, 400, { error: 'invalid id' });
-        const body = await readBody(req); const owner = String(body.owner || 'n8n');
-        const row = await store.getExecution(id);
-        if (!row) return send(req, res, 404, { error: 'not_found' });
-        if (m[2] === 'next') {
-          if (row.execution_status === 'completed') return send(req, res, 200, { lease: false, next_stage: 'done' });
-          if (row.execution_status === 'failed') return send(req, res, 200, { lease: false, next_stage: 'failed' });
-          const leased = await store.acquireLease(id, owner, 600);
-          if (!leased) return send(req, res, 200, { lease: false, next_stage: nextStage(row), reason: 'lease_held_by_other' });
-          return send(req, res, 200, { lease: true, next_stage: nextStage(leased) });
-        }
-        // stage-failed: error transitorio de infraestructura; se deja 'interrupted' para que la recuperación reintente
-        if (!['completed', 'failed'].includes(row.execution_status)) {
-          await store.appendEvent({ execution_id: id, stage: row.current_stage, event_type: 'stage_infra_failure', message: String(body.error || 'unknown').slice(0, 500) });
-          await store.updateExecution(id, { execution_status: 'interrupted', lease_owner: null, lease_until: null });
-        }
-        return send(req, res, 200, { ok: true });
-      }
-      if ((m = url.pathname.match(/^\/internal\/stages\/([a-z_]+)$/)) && req.method === 'POST') {
-        const stage = m[1]; if (!STAGES.includes(stage)) return send(req, res, 400, { error: 'unknown stage' });
-        const body = await readBody(req); const id = String(body.execution_id || ''); const owner = String(body.owner || 'n8n');
-        if (!UUID.test(id)) return send(req, res, 400, { error: 'invalid execution_id' });
-        if (!(await store.acquireLease(id, owner, 600))) {
-          const row = await store.getExecution(id);
-          if (row && row.execution_status === 'completed') return send(req, res, 200, { execution_id: id, stage, skipped: true, execution_status: 'completed', next_stage: 'done' });
-          return send(req, res, 409, { error: 'lease_not_acquired' });
-        }
-        // Heartbeat: renueva el lease mientras la etapa corre (reintentos + backoff pueden superar los 10 min)
-        const hb = setInterval(() => store.acquireLease(id, owner, 600).catch(() => {}), 60000);
-        try {
-          const { state, skipped } = await runStage({ executionId: id, stage, store, configOverrides });
-          return send(req, res, 200, { execution_id: id, stage, skipped, execution_status: state.execution_status, next_stage: nextStage(state) });
-        } catch (e) {
-          log('error', 'stage_failed', { id, stage, error: e.message });
-          return send(req, res, 500, { execution_id: id, stage, error: e.message });
-        } finally { clearInterval(hb); }
-      }
+      // API de trabajos para n8n (opción A): mismas operaciones que la API pública. El pipeline completo lo ejecuta SIEMPRE el gateway/motor.
+      if (/^\/internal\/(jobs|jobs\/status|jobs\/result|recover)$/.test(url.pathname)) { req.url = req.url.replace(/^\/internal/, ''); return publicHandler(req, res); }
       if (route === 'GET /internal/interrupted') {
         const rows = await store.findInterruptedExecutions({ staleSec });
         return send(req, res, 200, { executions: rows.map((r) => ({ execution_id: r.execution_id, status: r.execution_status })) });
@@ -230,20 +342,71 @@ async function startGateway(opts = {}) {
     }
   }
 
-  const publicServer = http.createServer(publicHandler);
-  const internalServer = http.createServer(internalHandler);
+  // Tres comprobaciones INDEPENDIENTES, todas obligatorias (ninguna sustituye a otra): Host, Origin, token o sesión.
+  function checkAccess(req, kind) {
+    if (opts.insecureNoAuth) return { ok: true, authed: true };
+    const hostOk = (kind === 'public' ? pubHosts : intHosts).includes(hostOf(req.headers.host));
+    if (!hostOk) return { ok: false, code: 403, error: 'host_not_allowed' };                       // protección contra DNS rebinding
+    const origin = req.headers.origin;
+    if (origin && (kind === 'internal' || !corsOrigins.includes(origin))) return { ok: false, code: 403, error: 'origin_not_allowed' };
+    
+    // Check Bearer Token (for API clients / automated tests / n8n internal)
+    const m = /^Bearer (.+)$/.exec(String(req.headers.authorization || ''));
+    const expected = kind === 'public' ? env.GATEWAY_API_TOKEN : env.INTERNAL_API_TOKEN;
+    const bearerAuthed = !!m && tokenEq(m[1], expected);
+
+    if (bearerAuthed) return { ok: true, authed: true, authType: 'bearer' };
+
+    // For public kind, also check session cookie
+    if (kind === 'public') {
+      const cookies = parseCookies(req);
+      const sessId = cookies.session;
+      const sess = sessId ? sessions.get(sessId) : null;
+      if (sess && sess.expiresAt > Date.now()) {
+        // If method is POST/PUT/DELETE, verify CSRF token
+        if (['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) {
+          const csrfHeader = req.headers['x-csrf-token'];
+          if (!csrfHeader || csrfHeader !== sess.csrfToken) {
+            return { ok: false, code: 403, error: 'csrf_token_invalid' };
+          }
+        }
+        return { ok: true, authed: true, authType: 'session' };
+      }
+    }
+
+    return { ok: true, authed: false };
+  }
+
+  const secured = (kind, handler) => async (req, res) => {
+    const v = checkAccess(req, kind);
+    if (!v.ok) return send(req, res, v.code, { error: v.error });
+    const urlObj = new URL(req.url, 'http://x');
+    const path = urlObj.pathname;
+    
+    if (!v.authed) {
+      // Únicas rutas sin token ni sesión: sonda de salud mínima, página estática, comprobación de sesión y login/logout
+      if (kind === 'public' && req.method === 'GET' && path === '/health') { let db = false; try { db = await store.healthCheck(); } catch { db = false; } return send(req, res, db ? 200 : 503, { status: db ? 'ok' : 'degraded' }); }
+      if (kind === 'public' && req.method === 'GET' && (path === '/' || path === '/index.html' || path === '/auth/session')) return handler(req, res);
+      if (kind === 'public' && req.method === 'POST' && path === '/auth/login') return handler(req, res);
+      return send(req, res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
+    }
+    return handler(req, res);
+  };
+
+  const publicServer = http.createServer(secured('public', publicHandler));
+  const internalServer = http.createServer(secured('internal', internalHandler));
   publicServer.requestTimeout = 30000; internalServer.requestTimeout = 60000;
   const pubPort = opts.port ?? Number(env.PORT || 8080);
   const intPort = opts.internalPort ?? Number(env.INTERNAL_PORT || 8081);
   const host = env.BIND_HOST || '0.0.0.0';
   await new Promise((r) => publicServer.listen(pubPort, host, r));
   await new Promise((r) => internalServer.listen(intPort, host, r));
-  log('info', 'gateway_started', { mode, public_port: publicServer.address().port, internal_port: internalServer.address().port });
+  log('info', 'gateway_started', { public_port: publicServer.address().port, internal_port: internalServer.address().port });
   return {
-    store, publicPort: publicServer.address().port, internalPort: internalServer.address().port, runStandalone,
-    async close() { await new Promise((r) => publicServer.close(r)); await new Promise((r) => internalServer.close(r)); if (pool) await pool.end(); },
+    store, publicPort: publicServer.address().port, internalPort: internalServer.address().port, runStandalone, sessions, activeRuns,
+    async close() { for (const c of activeRuns.values()) c.abort(new Error('Gateway shutting down')); await new Promise((r) => publicServer.close(r)); await new Promise((r) => internalServer.close(r)); if (pool) await pool.end(); },
   };
 }
 
-module.exports = { startGateway };
+module.exports = { startGateway, validateSecrets };
 if (require.main === module) startGateway().catch((e) => { console.error(e); process.exit(1); });

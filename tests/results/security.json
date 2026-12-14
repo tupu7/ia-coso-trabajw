@@ -1,0 +1,106 @@
+{
+  "generated_at": "2026-12-13T01:34:15.927Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "S1",
+      "desc": "Sin token: 401 en todos los endpoints protegidos (públicos e internos)",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "codes": [
+          401,
+          401,
+          401,
+          401,
+          401,
+          401,
+          401,
+          401
+        ]
+      }
+    },
+    {
+      "id": "S2",
+      "desc": "Token incorrecto y tokens intercambiados: 401 (el token público no sirve en la API interna ni al revés)",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "codes": [
+          401,
+          401,
+          401
+        ]
+      }
+    },
+    {
+      "id": "S3",
+      "desc": "Token válido: 200 en público e interno",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "S4",
+      "desc": "DNS rebinding: Host no permitido -> 403 incluso con token válido",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "evil": 403,
+        "internal_evil": 403,
+        "localhost": 200
+      }
+    },
+    {
+      "id": "S5",
+      "desc": "Origin: no permitido -> 403 con token válido; permitido -> 200; la API interna rechaza cualquier Origin",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "bad": 403,
+        "good": 200,
+        "internal": 403
+      }
+    },
+    {
+      "id": "S6",
+      "desc": "Las tres comprobaciones son independientes: Origin permitido NO sustituye al token, Host correcto NO sustituye al token",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "origin_only": 401,
+        "host_only": 401
+      }
+    },
+    {
+      "id": "S7",
+      "desc": "/health sin token devuelve solo {status} (sin modo, versiones ni estado interno)",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "S8",
+      "desc": "Respuestas de error sin secretos ni detalles internos (stage_failed genérico; tokens y claves ausentes de todas las respuestas)",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "S9",
+      "desc": "Fail-fast: sin tokens, tokens cortos, de ejemplo, iguales o con contraseña de BD débil el gateway NO arranca; el mensaje no contiene valores",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "cases": 6
+      }
+    },
+    {
+      "id": "S10",
+      "desc": "Autenticación del Dashboard: login, sesión HttpOnly, CSRF, logout y rate limiting",
+      "category": "integración local (gateway HTTP real; proveedores simulados; store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    }
+  ]
+}

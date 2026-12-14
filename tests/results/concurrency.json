@@ -1,0 +1,26 @@
+{
+  "generated_at": "2026-12-13T01:34:17.909Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "C2",
+      "desc": "30 solicitudes simultáneas con la MISMA Idempotency-Key -> un solo trabajo (un 202, 29 duplicados) y una sola ejecución del pipeline",
+      "category": "simulada (gateway HTTP real, motor real, proveedores simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "jobs": 1,
+        "created": 1,
+        "prompt_engineer_calls": 1
+      }
+    },
+    {
+      "id": "C3",
+      "desc": "30 solicitudes con claves DISTINTAS (mismo texto) -> 30 trabajos independientes",
+      "category": "simulada (gateway HTTP real, motor real, proveedores simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "jobs": 30
+      }
+    }
+  ]
+}

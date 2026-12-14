@@ -1,0 +1,43 @@
+{
+  "generated_at": "2026-12-13T01:34:53.010Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "PF1",
+      "desc": "20 procesos piden el lease a la vez: gana uno solo y su fencing token es 1",
+      "status": "PASS",
+      "evidence": {
+        "winners": 1,
+        "token": "1"
+      }
+    },
+    {
+      "id": "PF2",
+      "desc": "Propietario antiguo rechazado en updateExecution y saveEvaluatorRun; el nuevo escribe; token 2",
+      "status": "PASS",
+      "evidence": {
+        "stage": "refiner",
+        "evaluator_rows": 0,
+        "token": "2"
+      }
+    },
+    {
+      "id": "PF3",
+      "desc": "25 carreras reales (A escribe mientras B toma el lease expirado): A nunca escribe tras expirar",
+      "status": "PASS",
+      "evidence": {
+        "violations": 0
+      }
+    },
+    {
+      "id": "PF4",
+      "desc": "Propietario antiguo rechazado en appendEvent con lease expirado; el nuevo propietario escribe con éxito",
+      "status": "PASS",
+      "evidence": {
+        "error_a": "Lease perdido: este proceso ya no es el propietario de la ejecución",
+        "events_count": 1,
+        "message": "fresh write"
+      }
+    }
+  ]
+}
