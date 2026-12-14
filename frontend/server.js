@@ -212,6 +212,22 @@ async function startGateway(opts = {}) {
         const rows = await store.findInterruptedExecutions({ staleSec });
         return send(req, res, 200, { executions: rows.map((r) => ({ execution_id: r.execution_id, status: r.execution_status })) });
       }
+      
+      // FASE 3 & 5 endpoints
+      if (route === 'GET /internal/agents') {
+        const { listSpecialists } = require('../src/agent_registry');
+        return send(req, res, 200, { agents: config.agents, specialists: listSpecialists() });
+      }
+      if (route === 'GET /internal/diagnostics') {
+        const { runDiagnostics } = require('../src/diagnostics');
+        return send(req, res, 200, runDiagnostics(config, store));
+      }
+      if (route === 'GET /internal/workstreams') {
+        const { decomposeWorkstreams } = require('../src/workstreams');
+        const reqText = query.get('request') || 'Design a functional drone';
+        return send(req, res, 200, { workstreams: decomposeWorkstreams(reqText) });
+      }
+
       if (route === 'GET /internal/providers/health') {
         const out = {}; for (const p of ['google', 'groq', 'openrouter', 'ollama']) out[p] = await store.getProviderHealth(p);
         return send(req, res, 200, out);
