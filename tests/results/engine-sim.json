@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-14T23:41:15.175Z",
+  "generated_at": "2026-12-14T23:42:08.017Z",
   "node": "v24.22.3",
   "results": [
     {
@@ -33,7 +33,7 @@
       "desc": "OpenRouter 429 (Retry-After) -> reintentos y fallback a Gemini en el Refiner",
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
       "status": "FAIL",
-      "evidence": "EPERM: operation not permitted, rename 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-e4inwv\\state.json.6896.tmp' -> 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-e4inwv\\state.json'"
+      "evidence": "EPERM: operation not permitted, rename 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-naypYM\\state.json.22992.tmp' -> 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-naypYM\\state.json'"
     },
     {
       "id": "T3",
@@ -135,16 +135,8 @@
       "id": "C1",
       "desc": "Council: las 3 ramas se solapan en el tiempo (paralelismo real del motor)",
       "category": "simulada (proveedores HTTP simulados, store en archivo)",
-      "status": "PASS",
-      "evidence": {
-        "council_wall_ms": 515,
-        "sequential_would_be_ms": 1500,
-        "starts_ms": [
-          0,
-          2,
-          3
-        ]
-      }
+      "status": "FAIL",
+      "evidence": "EPERM: operation not permitted, rename 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-8KbM5d\\state.json.22992.tmp' -> 'C:\\Users\\M7-X3\\.openclaw\\workspace\\.openclaw\\tmp\\council-8KbM5d\\state.json'"
     },
     {
       "id": "Q1",

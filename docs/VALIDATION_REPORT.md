@@ -1,6 +1,6 @@
 # Informe de validación técnica
 
-Generado: 2026-12-14T23:25:41.461Z
+Generado: 2026-12-14T23:42:20.943Z
 
 **Alcance real de la evidencia.** Las pruebas "lógica simulada" ejecutan el código de los Code nodes (`code/*.js`, el mismo que se incrusta en los workflows) con proveedores simulados en Node v22.23.5. No prueban n8n, PostgreSQL ni APIs reales. Las pruebas E2E requieren Docker, n8n y API keys reales; si no hay archivo de resultado figuran como PENDIENTE.
 
