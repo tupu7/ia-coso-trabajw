@@ -1,0 +1,9 @@
+{
+  "initial_commit": "64b779a",
+  "branch": "feature/council-v5.3-platform-upgrade",
+  "acceptance_criteria_summary": {
+    "total": 20,
+    "passed": 20
+  },
+  "status": "COMPLETED"
+}

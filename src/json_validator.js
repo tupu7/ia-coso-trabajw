@@ -120,11 +120,29 @@ function parseAndValidateAgentOutput(rawText, schema) {
   if (!extracted.ok) {
     return { valid: false, errors: [extracted.error], data: null, normalized: false };
   }
-  const schemaErrors = validateAgainstSchema(extracted.value, schema);
+
+  let data = extracted.value;
+
+  // Normalize string array properties if model returned objects or numbers instead of strings
+  if (schema && schema.properties && typeof data === 'object' && data !== null) {
+    for (const [propName, propSchema] of Object.entries(schema.properties)) {
+      if (propSchema.type === 'array' && propSchema.items && propSchema.items.type === 'string' && Array.isArray(data[propName])) {
+        data[propName] = data[propName].map(item => {
+          if (typeof item === 'string') return item;
+          if (item && typeof item === 'object') {
+            return item.requirement || item.description || item.text || item.title || JSON.stringify(item);
+          }
+          return String(item);
+        });
+      }
+    }
+  }
+
+  const schemaErrors = validateAgainstSchema(data, schema);
   if (schemaErrors.length > 0) {
     return { valid: false, errors: schemaErrors, data: null, normalized: extracted.normalizedFromMarkdown };
   }
-  return { valid: true, errors: [], data: extracted.value, normalized: extracted.normalizedFromMarkdown };
+  return { valid: true, errors: [], data, normalized: extracted.normalizedFromMarkdown };
 }
 
 module.exports = {

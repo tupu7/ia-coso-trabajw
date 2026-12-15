@@ -252,8 +252,7 @@ async function startGateway(opts = {}) {
       }
       if (route === 'GET /internal/workstreams') {
         const { decomposeWorkstreams } = require('../src/workstreams');
-        const u = new URL(req.url, 'http://localhost');
-        const reqText = u.searchParams.get('request') || 'Design a functional drone';
+        const reqText = url.searchParams.get('request') || 'Design a functional drone';
         return send(req, res, 200, { workstreams: decomposeWorkstreams(reqText) });
       }
 
