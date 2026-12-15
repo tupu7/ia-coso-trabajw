@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { createStore } = require('../src/store');
+const { loadConfig } = require('../src/config_loader');
 const { runOrResumeExecution, runStage, nextStage, STAGES } = require('../src/orchestrator');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -166,6 +167,7 @@ async function startGateway(opts = {}) {
 
   // ---------------- API interna (solo red Docker) ----------------
   async function internalHandler(req, res) {
+    const config = loadConfig();
     const url = new URL(req.url, 'http://x');
     const route = `${req.method} ${url.pathname}`;
     try {
@@ -225,6 +227,33 @@ async function startGateway(opts = {}) {
       if (route === 'GET /internal/workstreams') {
         const { decomposeWorkstreams } = require('../src/workstreams');
         const reqText = query.get('request') || 'Design a functional drone';
+        return send(req, res, 200, { workstreams: decomposeWorkstreams(reqText) });
+      }
+
+      
+      if (route === 'GET /internal/agents') {
+        const { listSpecialists } = require('../src/agent_registry');
+        return send(req, res, 200, { agents: config.agents, specialists: listSpecialists() });
+      }
+      if (route === 'POST /internal/agents' || route === 'PUT /internal/agents') {
+        const { registerOrUpdateSpecialist } = require('../src/agent_registry');
+        const b = await readBody(req);
+        try {
+          const spec = registerOrUpdateSpecialist(b.id, b, config);
+          return send(req, res, 200, { ok: true, specialist: spec });
+        } catch (e) {
+          return send(req, res, 400, { error: e.message });
+        }
+      }
+      if (route === 'GET /api/health/details' || route === 'GET /internal/diagnostics') {
+        const { runDiagnostics } = require('../src/diagnostics');
+        const diag = await runDiagnostics(config, store);
+        return send(req, res, 200, diag);
+      }
+      if (route === 'GET /internal/workstreams') {
+        const { decomposeWorkstreams } = require('../src/workstreams');
+        const u = new URL(req.url, 'http://localhost');
+        const reqText = u.searchParams.get('request') || 'Design a functional drone';
         return send(req, res, 200, { workstreams: decomposeWorkstreams(reqText) });
       }
 

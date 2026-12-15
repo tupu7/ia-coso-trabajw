@@ -2,7 +2,7 @@
 // Ejecuta todas las suites locales y regenera docs/VALIDATION_REPORT.md. Las E2E con Docker/n8n se ejecutan aparte (tests/e2e/).
 (async () => {
   let failed = 0;
-  for (const s of ['engine.test.js', 'gateway.test.js', 'postgres.test.js']) failed += await require('./' + s)();
+  for (const s of ['engine.test.js', 'gateway.test.js', 'postgres.test.js', 'phases3_5_comprehensive.test.js']) failed += await require('./' + s)();
   const { execSync } = require('node:child_process');
   try { execSync('python3 scripts/validate_workflows.py', { stdio: 'inherit', cwd: require('node:path').join(__dirname, '..') }); } catch { failed++; }
   require('./make_report.js');
