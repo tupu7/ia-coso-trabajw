@@ -1,0 +1,80 @@
+{
+  "generated_at": "2026-12-15T04:28:20.065Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "U1",
+      "desc": "extractUsage: Gemini, OpenAI-compatible y Ollama se normalizan; sin datos o inválidos -> null (nunca estimado)",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "U2",
+      "desc": "Telemetría persistida por etapa con tokens reales, proveedor/modelo, intento, latencia y HTTP (los 7 agentes)",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "rows": 7,
+        "stages": [
+          "prompt_engineer",
+          "executor",
+          "refiner",
+          "council_technical",
+          "council_adversarial",
+          "council_completeness",
+          "final_judge"
+        ]
+      }
+    },
+    {
+      "id": "U3",
+      "desc": "Sin uso del proveedor: tokens null y usage_available=false (no se estima)",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "U4",
+      "desc": "Intentos fallidos y reintentos quedan registrados (HTTP 503, is_retry, fallback con chain_index>0)",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "refiner_attempts": 4,
+        "failed": 3
+      }
+    },
+    {
+      "id": "U5",
+      "desc": "Salida con esquema inválido: el intento se registra con su uso real y outcome=schema_invalid",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "U6",
+      "desc": "Fencing: recordTelemetry rechaza escrituras de un propietario sin lease vigente",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "U7",
+      "desc": "GET /jobs/detail: resumen, agentes con proveedor/modelo/tokens, evaluadores, juez; \"completed\" con REJECTED no se presenta como aprobado",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": {
+        "verdict": "REJECTED",
+        "status": "completed",
+        "total_tokens": 126
+      }
+    },
+    {
+      "id": "U8",
+      "desc": "Renderizado del detalle: escapa HTML, muestra NOT AVAILABLE sin tokens y separa estado de veredicto",
+      "category": "simulada (proveedores HTTP simulados, store en archivo)",
+      "status": "PASS",
+      "evidence": null
+    }
+  ]
+}

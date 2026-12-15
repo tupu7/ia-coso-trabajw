@@ -13,6 +13,17 @@ function todayIsoDate() {
  * Atomic file-backed persistence store implementing the exact schema of db/init/01_schema.sql.
  * Used for standalone mode and automated fault/restart persistence tests without needing Docker.
  */
+/** Normaliza una fila de telemetría: los tokens ausentes quedan en null (nunca se estiman). */
+function normalizeTelemetry(e) {
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : null);
+  return {
+    execution_id: e.execution_id ?? null, stage: String(e.stage), agent: String(e.agent || e.stage), provider: String(e.provider), model: e.model ?? null,
+    attempt: n(e.attempt) ?? 1, chain_index: n(e.chain_index), is_retry: Boolean(e.is_retry), latency_ms: n(e.latency_ms), http_status: n(e.http_status),
+    success: Boolean(e.success), outcome: e.outcome ?? null, error_message: e.error_message ? String(e.error_message).slice(0, 300) : null, retry_after_ms: n(e.retry_after_ms),
+    prompt_tokens: n(e.prompt_tokens), completion_tokens: n(e.completion_tokens), total_tokens: n(e.total_tokens), usage_available: Boolean(e.usage_available), metadata: e.metadata || {},
+  };
+}
+
 class LeaseLostError extends Error {
   constructor(message = 'Lease perdido: este proceso ya no es el propietario de la ejecución') { super(message); this.name = 'LeaseLostError'; this.code = 'LEASE_LOST'; }
 }
@@ -38,6 +49,8 @@ class FilePersistenceStore {
           ollama: { provider: 'ollama', circuit_state: 'CLOSED', consecutive_failures: 0, opened_until: null, daily_requests: 0, daily_limit: null, quota_date: todayIsoDate(), last_error: null },
         },
         execution_events: [],
+        telemetry: [],
+        workstreams: {},
       });
     }
   }
@@ -165,6 +178,39 @@ class FilePersistenceStore {
     return db.execution_events.filter((e) => e.execution_id === execution_id);
   }
 
+  // ---- Telemetría por intento (uso de tokens real o null) ----
+  async recordTelemetry(entry, fence = null) {
+    const db = this._read();
+    if (fence && entry.execution_id && !fenceOk(db.agent_executions[entry.execution_id], fence)) throw new LeaseLostError();
+    db.telemetry = db.telemetry || [];
+    db.telemetry.push({ telemetry_id: db.telemetry.length + 1, ...normalizeTelemetry(entry), created_at: new Date().toISOString() });
+    this._write(db);
+  }
+
+  async getTelemetry(execution_id) {
+    const db = this._read();
+    return (db.telemetry || []).filter((t) => t.execution_id === execution_id);
+  }
+
+  // ---- Workstreams persistentes ----
+  async saveWorkstream(ws, fence = null) {
+    const db = this._read();
+    if (fence && !fenceOk(db.agent_executions[ws.execution_id], fence)) throw new LeaseLostError();
+    db.workstreams = db.workstreams || {};
+    const bucket = (db.workstreams[ws.execution_id] = db.workstreams[ws.execution_id] || {});
+    const prev = bucket[ws.workstream_id];
+    bucket[ws.workstream_id] = { ...(prev || {}), ...ws, created_at: (prev && prev.created_at) || new Date().toISOString(), updated_at: new Date().toISOString() };
+    this._write(db);
+    return bucket[ws.workstream_id];
+  }
+
+  async getWorkstreams(execution_id) {
+    const db = this._read();
+    return Object.values((db.workstreams || {})[execution_id] || {}).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+  }
+
+  storeInfo() { return { type: 'file', location: path.basename(this.filePath) }; }
+
   async getProviderHealth(provider, defaultDailyLimit = null) {
     const db = this._read();
     let row = db.provider_health[provider];
@@ -236,7 +282,7 @@ class FilePersistenceStore {
     const db = this._read();
     const row = db.provider_health[provider];
     if (!row) return null;
-    Object.assign(row, { consecutive_failures: 0, circuit_state: 'CLOSED', opened_until: null, last_error: null });
+    Object.assign(row, { consecutive_failures: 0, circuit_state: 'CLOSED', opened_until: null, last_error: null, last_success_at: new Date().toISOString() });
     this._write(db);
     return row;
   }
@@ -247,6 +293,7 @@ class FilePersistenceStore {
     if (!row) return null;
     row.consecutive_failures += 1;
     row.last_error = error || null;
+    row.last_error_at = new Date().toISOString();
     const opened = row.consecutive_failures >= threshold;
     if (opened) { row.circuit_state = 'OPEN'; row.opened_until = new Date(Date.now() + cooldownSec * 1000).toISOString(); }
     this._write(db);
@@ -356,6 +403,7 @@ class PostgresPersistenceStore {
       'final_result',
       'provider_used',
       'error_logs',
+      'workstream_plan',
     ]);
     const keys = Object.keys(patch);
     const sets = keys.map((k, idx) => `${k} = $${idx + 2}${jsonFields.has(k) ? '::jsonb' : ''}`);
@@ -490,6 +538,53 @@ class PostgresPersistenceStore {
     return res.rows;
   }
 
+  async recordTelemetry(entry, fence = null) {
+    const t = normalizeTelemetry(entry);
+    const cols = [t.execution_id, t.stage, t.agent, t.provider, t.model, t.attempt, t.chain_index, t.is_retry, t.latency_ms, t.http_status, t.success, t.outcome, t.error_message, t.retry_after_ms, t.prompt_tokens, t.completion_tokens, t.total_tokens, t.usage_available, JSON.stringify(t.metadata)];
+    const insertCols = 'execution_id, stage, agent, provider, model, attempt, chain_index, is_retry, latency_ms, http_status, success, outcome, error_message, retry_after_ms, prompt_tokens, completion_tokens, total_tokens, usage_available, metadata';
+    if (!fence || !t.execution_id) {
+      await this.pool.query(`INSERT INTO provider_telemetry (${insertCols}) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb)`, cols);
+      return;
+    }
+    // Una sola sentencia: inserta solo si el fencing token sigue vigente.
+    const res = await this.pool.query(
+      `INSERT INTO provider_telemetry (${insertCols})
+       SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb
+       WHERE EXISTS (SELECT 1 FROM agent_executions WHERE execution_id = $1 AND lease_owner = $20 AND lease_epoch = $21 AND lease_until > NOW())`,
+      [...cols, fence.owner, fence.token]
+    );
+    if (res.rowCount === 0) throw new LeaseLostError();
+  }
+
+  async getTelemetry(execution_id) {
+    const res = await this.pool.query('SELECT * FROM provider_telemetry WHERE execution_id = $1 ORDER BY telemetry_id ASC', [execution_id]);
+    return res.rows;
+  }
+
+  async saveWorkstream(ws, fence = null) {
+    const j = (v) => JSON.stringify(v ?? null);
+    const vals = [ws.execution_id, ws.workstream_id, ws.seq ?? 0, ws.objective, ws.specialist, ws.category ?? null, ws.provider ?? null, ws.model ?? null,
+      j(ws.required_inputs || []), j(ws.dependencies || []), j(ws.acceptance_criteria || []), ws.status || 'pending', ws.result == null ? null : j(ws.result),
+      j(ws.errors || []), j(ws.unresolved_issues || []), j(ws.external_tools_required || []), Boolean(ws.human_validation_required), ws.latency_ms ?? null, ws.started_at ?? null, ws.finished_at ?? null];
+    const body = `INSERT INTO workstreams (execution_id, workstream_id, seq, objective, specialist, category, provider, model, required_inputs, dependencies, acceptance_criteria, status, result, errors, unresolved_issues, external_tools_required, human_validation_required, latency_ms, started_at, finished_at)`;
+    const values = `$1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,$12,$13::jsonb,$14::jsonb,$15::jsonb,$16::jsonb,$17,$18,$19,$20`;
+    const upsert = `ON CONFLICT (execution_id, workstream_id) DO UPDATE SET seq=EXCLUDED.seq, objective=EXCLUDED.objective, specialist=EXCLUDED.specialist, category=EXCLUDED.category, provider=EXCLUDED.provider, model=EXCLUDED.model, required_inputs=EXCLUDED.required_inputs, dependencies=EXCLUDED.dependencies, acceptance_criteria=EXCLUDED.acceptance_criteria, status=EXCLUDED.status, result=EXCLUDED.result, errors=EXCLUDED.errors, unresolved_issues=EXCLUDED.unresolved_issues, external_tools_required=EXCLUDED.external_tools_required, human_validation_required=EXCLUDED.human_validation_required, latency_ms=EXCLUDED.latency_ms, started_at=EXCLUDED.started_at, finished_at=EXCLUDED.finished_at, updated_at=NOW() RETURNING *`;
+    if (!fence) { const r = await this.pool.query(`${body} VALUES (${values}) ${upsert}`, vals); return r.rows[0]; }
+    const r = await this.pool.query(
+      `${body} SELECT ${values} WHERE EXISTS (SELECT 1 FROM agent_executions WHERE execution_id = $1 AND lease_owner = $21 AND lease_epoch = $22 AND lease_until > NOW()) ${upsert}`,
+      [...vals, fence.owner, fence.token]
+    );
+    if (!r.rows.length) throw new LeaseLostError();
+    return r.rows[0];
+  }
+
+  async getWorkstreams(execution_id) {
+    const res = await this.pool.query('SELECT * FROM workstreams WHERE execution_id = $1 ORDER BY seq ASC, workstream_id ASC', [execution_id]);
+    return res.rows;
+  }
+
+  storeInfo() { return { type: 'postgres', location: 'DATABASE_URL (redacted)' }; }
+
   async getProviderHealth(provider, defaultDailyLimit = null) {
     await this.pool.query(
       `INSERT INTO provider_health (provider, daily_limit)
@@ -560,7 +655,7 @@ class PostgresPersistenceStore {
 
   async recordProviderSuccess(provider) {
     const res = await this.pool.query(
-      `UPDATE provider_health SET consecutive_failures = 0, circuit_state = 'CLOSED', opened_until = NULL, last_error = NULL, updated_at = NOW()
+      `UPDATE provider_health SET consecutive_failures = 0, circuit_state = 'CLOSED', opened_until = NULL, last_error = NULL, last_success_at = NOW(), updated_at = NOW()
        WHERE provider = $1 RETURNING *`, [provider]);
     return res.rows[0] || null;
   }
@@ -571,7 +666,7 @@ class PostgresPersistenceStore {
          consecutive_failures = consecutive_failures + 1,
          circuit_state = CASE WHEN consecutive_failures + 1 >= $2 THEN 'OPEN' ELSE circuit_state END,
          opened_until  = CASE WHEN consecutive_failures + 1 >= $2 THEN NOW() + make_interval(secs => $3::int) ELSE opened_until END,
-         last_error = $4, updated_at = NOW()
+         last_error = $4, last_error_at = NOW(), updated_at = NOW()
        WHERE provider = $1 RETURNING *, (consecutive_failures >= $2) AS opened`,
       [provider, threshold, cooldownSec, error || null]);
     return res.rows[0] ? { row: res.rows[0], opened: res.rows[0].opened } : null;

@@ -1,6 +1,8 @@
 'use strict';
 
 const { parseAndValidateAgentOutput } = require('./json_validator');
+const { extractUsage, aggregateUsage, NONE: NO_USAGE } = require('./usage');
+const { apiKeyEnvName, providerRequiresKey } = require('./config_loader');
 
 /** Motivo de cancelación de una señal (siempre un Error). */
 function abortReason(signal) {
@@ -45,11 +47,10 @@ function parseRetryAfterMs(headerVal) {
   return null;
 }
 
-function getApiKeyForProvider(providerName) {
-  if (providerName === 'google') return process.env.GEMINI_API_KEY || '';
-  if (providerName === 'groq') return process.env.GROQ_API_KEY || '';
-  if (providerName === 'openrouter') return process.env.OPENROUTER_API_KEY || '';
-  return '';
+/** Lee la clave desde la variable de entorno declarada por el proveedor (api_key_env o la integrada). */
+function getApiKeyForProvider(providerName, providerCfg = null) {
+  const envName = apiKeyEnvName(providerName, providerCfg);
+  return envName ? (process.env[envName] || '') : '';
 }
 
 /**
@@ -71,9 +72,9 @@ async function callSingleProvider({ providerName, providerCfg, systemPrompt, use
     let body;
 
     if (providerCfg.type === 'gemini') {
-      const apiKey = getApiKeyForProvider('google');
+      const apiKey = getApiKeyForProvider(providerName, providerCfg);
       if (!apiKey) {
-        return { ok: false, status: 401, retryable: false, error: 'Missing GEMINI_API_KEY' };
+        return { ok: false, status: 401, retryable: false, error: `Missing ${apiKeyEnvName(providerName, providerCfg) || 'API key'}`, usage: NO_USAGE };
       }
       url = `${providerCfg.base_url}/models/${encodeURIComponent(providerCfg.model)}:generateContent`;
       headers['x-goog-api-key'] = apiKey;
@@ -87,9 +88,9 @@ async function callSingleProvider({ providerName, providerCfg, systemPrompt, use
         },
       };
     } else if (providerCfg.type === 'openai_compatible') {
-      const apiKey = getApiKeyForProvider(providerName);
+      const apiKey = getApiKeyForProvider(providerName, providerCfg);
       if (!apiKey) {
-        return { ok: false, status: 401, retryable: false, error: `Missing API key for ${providerName}` };
+        return { ok: false, status: 401, retryable: false, error: `Missing API key for ${providerName}`, usage: NO_USAGE };
       }
       url = `${providerCfg.base_url}/chat/completions`;
       headers.Authorization = `Bearer ${apiKey}`;
@@ -156,6 +157,7 @@ async function callSingleProvider({ providerName, providerCfg, systemPrompt, use
       };
     }
 
+    const usage = extractUsage(providerCfg.type, json);
     let text = '';
     if (providerCfg.type === 'gemini') {
       text = json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
@@ -172,6 +174,7 @@ async function callSingleProvider({ providerName, providerCfg, systemPrompt, use
         retryable: true,
         error: `Empty completion text from ${providerName}`,
         latencyMs: Date.now() - startedAt,
+        usage,
       };
     }
 
@@ -180,6 +183,7 @@ async function callSingleProvider({ providerName, providerCfg, systemPrompt, use
       status: res.status,
       text,
       latencyMs: Date.now() - startedAt,
+      usage,
     };
   } catch (err) {
     // Cancelación externa (lease perdido): NO es un fallo del proveedor; se propaga sin contar contra cuota/circuit breaker.
@@ -199,16 +203,28 @@ async function callSingleProvider({ providerName, providerCfg, systemPrompt, use
 }
 
 /**
+ * Registra un intento en la telemetría. Es "best effort" (un fallo de telemetría no tumba la ejecución),
+ * pero la pérdida de lease SIEMPRE se propaga para respetar el fencing.
+ */
+async function recordAttempt(store, entry) {
+  if (!store || typeof store.recordTelemetry !== 'function') return;
+  try { await store.recordTelemetry(entry); }
+  catch (e) { if (e && (e.name === 'LeaseLostError' || e.code === 'LEASE_LOST')) throw e; }
+}
+
+/**
  * Executes an agent call with:
  * - Circuit breaker check (CLOSED / OPEN / HALF_OPEN)
  * - Daily quota enforcement (e.g. OpenRouter 50 RPD counting failures)
  * - Limited retries (max 3) with exponential backoff [2000, 5000, 15000] & Retry-After
  * - JSON schema validation (malformed JSON triggers retry/fallback)
  * - Automatic provider fallback chain
+ * - Telemetría real por intento (tokens reportados por el proveedor, latencia, HTTP, reintento, proveedor/modelo)
  */
 async function executeWithResilience({
   executionId,
   stage,
+  agent = null,
   providerChain,
   config,
   store,
@@ -219,6 +235,7 @@ async function executeWithResilience({
   signal = null,
 }) {
   throwIfAborted(signal);
+  const agentName = agent || stage;
   const backoff = config.execution.backoff_ms || [2000, 5000, 15000];
   const maxRetries = config.execution.max_retries ?? 3;
   const threshold = config.execution.circuit_breaker_threshold ?? 3;
@@ -227,8 +244,11 @@ async function executeWithResilience({
 
   let totalRetriesUsed = 0;
   const attemptsLog = [];
+  const usageList = [];
+  let chainIndex = -1;
 
   for (const providerName of providerChain) {
+    chainIndex++;
     throwIfAborted(signal);
     const providerCfg = config.providers[providerName];
     if (!providerCfg || !providerCfg.enabled) {
@@ -237,7 +257,7 @@ async function executeWithResilience({
     }
 
     // Clave ausente = error de CONFIGURACIÓN: no consume cuota, no cuenta como fallo y no abre el circuit breaker.
-    if (['google', 'groq', 'openrouter'].includes(providerName) && !getApiKeyForProvider(providerName)) {
+    if (providerRequiresKey(providerCfg) && !getApiKeyForProvider(providerName, providerCfg)) {
       await store.appendEvent({ execution_id: executionId, stage, provider: providerName, model: providerCfg.model, event_type: 'provider_misconfigured',
         message: `API key ausente para ${providerName}; proveedor omitido sin consumir cuota ni afectar el circuit breaker.` });
       attemptsLog.push({ provider: providerName, skipped: true, reason: 'missing_api_key' });
@@ -283,7 +303,6 @@ async function executeWithResilience({
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       throwIfAborted(signal);
       // INTEGRACIÓN: reserva atómica de cuota (check + incremento en una sola operación).
-      // Antes era leer -> sumar -> escribir, lo que perdía incrementos con evaluadores concurrentes.
       // Las llamadas fallidas también cuentan (OpenRouter las descuenta del límite diario).
       const reservation = await store.reserveProviderCall(providerName, dailyLimit);
       if (!reservation.allowed) {
@@ -315,6 +334,15 @@ async function executeWithResilience({
         signal,
       });
       throwIfAborted(signal);
+      const usage = callRes.usage || NO_USAGE;
+      if (callRes.usage) usageList.push(usage);
+      const telemetryBase = {
+        execution_id: executionId, stage, agent: agentName, provider: providerName, model: providerCfg.model,
+        attempt: attempt + 1, chain_index: chainIndex, is_retry: attempt > 0, latency_ms: callRes.latencyMs ?? null,
+        http_status: callRes.status ?? null, retry_after_ms: callRes.retryAfterMs ?? null,
+        prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens, total_tokens: usage.total_tokens,
+        usage_available: Boolean(usage.available), metadata: usage.extra ? { usage_extra: usage.extra } : {},
+      };
 
       if (!callRes.ok) {
         lastRetryAfterMs = callRes.retryAfterMs || 0;
@@ -330,6 +358,7 @@ async function executeWithResilience({
           http_status: callRes.status,
           message: callRes.error,
         });
+        await recordAttempt(store, { ...telemetryBase, success: false, outcome: callRes.status === 408 ? 'timeout' : 'http_error', error_message: String(callRes.error || '').slice(0, 300) });
         attemptsLog.push({ provider: providerName, attempt, ok: false, status: callRes.status, error: callRes.error });
 
         if (!callRes.retryable || shouldOpen || attempt === maxRetries) {
@@ -351,6 +380,8 @@ async function executeWithResilience({
           http_status: callRes.status,
           message: errMsg,
         });
+        // La llamada consumió tokens reales aunque la salida no sea válida: se registra con su uso.
+        await recordAttempt(store, { ...telemetryBase, success: false, outcome: 'schema_invalid', error_message: errMsg.slice(0, 300) });
         attemptsLog.push({ provider: providerName, attempt, ok: false, status: callRes.status, error: errMsg });
         if (attempt === maxRetries) {
           break;
@@ -360,6 +391,7 @@ async function executeWithResilience({
 
       // Success! Reset circuit breaker
       await store.recordProviderSuccess(providerName);
+      await recordAttempt(store, { ...telemetryBase, success: true, outcome: 'success', error_message: null });
       await store.appendEvent({
         execution_id: executionId,
         stage,
@@ -378,6 +410,10 @@ async function executeWithResilience({
         data: validation.data,
         retriesUsed: totalRetriesUsed,
         latencyMs: callRes.latencyMs,
+        usage,
+        usageTotals: aggregateUsage(usageList),
+        fallbackUsed: chainIndex > 0,
+        chainIndex,
         attemptsLog,
       };
     }
@@ -389,6 +425,7 @@ async function executeWithResilience({
     model: null,
     data: null,
     retriesUsed: totalRetriesUsed,
+    usageTotals: aggregateUsage(usageList),
     error: `All providers in chain [${providerChain.join(' -> ')}] failed for stage ${stage}`,
     attemptsLog,
   };
@@ -400,4 +437,5 @@ module.exports = {
   sleep,
   throwIfAborted,
   parseRetryAfterMs,
+  getApiKeyForProvider,
 };
