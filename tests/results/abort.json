@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-13T01:34:21.878Z",
+  "generated_at": "2026-12-15T04:28:12.553Z",
   "node": "v22.23.5",
   "results": [
     {
@@ -8,7 +8,7 @@
       "category": "simulada (Gateway/motor reales, proveedores HTTP simulados, store en archivo)",
       "status": "PASS",
       "evidence": {
-        "elapsed_ms": 88,
+        "elapsed_ms": 84,
         "server_saw_client_close": true
       }
     },
@@ -62,7 +62,7 @@
           "ADVERSARIAL",
           "COMPLETENESS"
         ],
-        "cancelled_in_ms": 253,
+        "cancelled_in_ms": 302,
         "status": "processing"
       }
     },

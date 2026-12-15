@@ -1,5 +1,19 @@
 # Changelog — n8n Multi-Agent Council (Option A)
 
+## [Unreleased] - Plataforma: observabilidad, gestión y workstreams (rama feature/council-v5.3-platform-upgrade)
+### Añadido
+- **Telemetría real por intento** (`src/usage.js`, `provider_telemetry`): tokens normalizados (Gemini, OpenAI-compatible/Groq/OpenRouter, Ollama); `null` si el proveedor no informa uso (nunca se estima). Latencia, HTTP, reintento, fallback, proveedor/modelo por intento.
+- **Detalle de job** `GET /jobs/detail` y vista «Abrir»: resumen, descomposición, agentes, Council, juez final y solución consolidada (verificado / sin verificar / incompleto / herramientas externas / validación humana). `completed` ≠ `APPROVED`.
+- **Gestión de proveedores** `/admin/providers` (GET/POST/PUT, prueba explícita con `confirm_external_request`): solo `api_key_env`, anti-SSRF, escritura atómica con respaldo, rutas validadas contra proveedores habilitados.
+- **Gestión de agentes y especialistas** `/admin/agents` + registro con contrato de ejecución (`src/specialists.js`, `schemas/specialist.schema.json`). 5 especialistas integrados.
+- **Orquestación multidisciplinar** (`src/workstreams.js`): etapas `decomposition` y `workstreams`, dependencias, concurrencia acotada por `max_parallel_evaluators` (ahora también respetada por el Council), persistencia y recuperación, compuerta WS1 (solo restringe; R1–R4 intactas).
+- **Diagnóstico** `GET /admin/diagnostics` en 4 secciones sin contactar proveedores externos.
+- Migración `db/init/04_observability_workstreams.sql`.
+### Cambiado
+- `config/models.json`: `agents` incluye especialistas (`kind: specialist`) y `execution.workstream_planning`. `COUNCIL_CONFIG_PATH` permite aislar la configuración.
+### Corregido
+- `max_parallel_evaluators` se declaraba pero el Council siempre ejecutaba las tres ramas a la vez.
+
 ## [v5.3.0] - 2026-12-13
 ### Corregido
 - Cancelación real al perder el lease: Gateway → heartbeat → `AbortController` → `runOrResumeExecution` → `runStage` → etapas → `executeWithResilience` → `callSingleProvider` → `fetch`.

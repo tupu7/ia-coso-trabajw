@@ -1,6 +1,6 @@
 # TEST_RESULTS
 
-Generado: 2026-12-13T01:34:53.044Z · Node v22.23.5 · Sistema operativo de esta ejecución: Linux 6.18.44-fc-v1607 (linux/x64)
+Generado: 2026-12-15T04:29:01.958Z · Node v22.23.5 · Sistema operativo de esta ejecución: Linux 6.18.44-fc-v1782 (linux/x64)
 
 **PASS** = ejecutada y aprobada · **FAIL** = ejecutada y falló · **NOT TESTED** = no ejecutada · **BLOCKED** = no se pudo ejecutar en el entorno de desarrollo (sin PostgreSQL/Docker/red).
 Las pruebas con proveedores simulados NO son pruebas con APIs reales.
@@ -112,4 +112,4 @@ Las pruebas con proveedores simulados NO son pruebas con APIs reales.
 - **PostgreSQL real**: el SQL de fencing, cuota, circuito y leases solo se ha probado mediante el store de archivo. Los scripts `tests/postgres_fencing.test.js` y `tests/postgres.test.js` existen y se ejecutan con `scripts/pg_test.ps1`.
 - **n8n real, Docker Desktop, Windows**: no ejecutados. Solo se ha validado la estructura de los workflows, no su ejecución.
 - **Proveedores reales**: ninguna llamada a Gemini, Groq u OpenRouter; los nombres de modelo no están verificados.
-- **Sistema operativo**: estos resultados corresponden SOLO al sistema indicado en la cabecera (`Linux 6.18.44-fc-v1607`). Un resultado de otro sistema (por ejemplo Windows PowerShell) no queda demostrado por este informe.
+- **Sistema operativo**: estos resultados corresponden SOLO al sistema indicado en la cabecera (`Linux 6.18.44-fc-v1782`). Un resultado de otro sistema (por ejemplo Windows PowerShell) no queda demostrado por este informe.

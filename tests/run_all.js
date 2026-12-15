@@ -6,7 +6,7 @@ const os = require('node:os');
 let failed = 0;
 const pending = [];
 
-for (const t of ['engine', 'gateway', 'fencing', 'judge_policy', 'provider_keys', 'security', 'concurrency', 'abort']) {
+for (const t of ['engine', 'gateway', 'fencing', 'judge_policy', 'provider_keys', 'security', 'concurrency', 'abort', 'telemetry', 'providers_admin', 'agents_specialists', 'workstreams', 'diagnostics']) {
   const r = spawnSync('node', [path.join(__dirname, `${t}.test.js`)], { stdio: 'inherit' });
   if (r.error || r.status !== 0) {
     failed++;
@@ -14,7 +14,7 @@ for (const t of ['engine', 'gateway', 'fencing', 'judge_policy', 'provider_keys'
   }
 }
 
-for (const t of ['postgres', 'postgres_fencing']) {
+for (const t of ['postgres', 'postgres_fencing', 'postgres_platform']) {
   const r = spawnSync('node', [path.join(__dirname, `${t}.test.js`)], { stdio: 'inherit', env: process.env });
   if (r.status === 3) pending.push(t);
   else if (r.error || r.status !== 0) {
