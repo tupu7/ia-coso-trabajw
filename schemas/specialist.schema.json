@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SpecialistWorkstreamOutput",
+  "type": "object",
+  "required": [
+    "summary",
+    "deliverable_type",
+    "deliverables",
+    "assumptions",
+    "unresolved_issues",
+    "verification_required",
+    "external_tools_needed"
+  ],
+  "properties": {
+    "summary": { "type": "string", "minLength": 1 },
+    "deliverable_type": { "type": "string", "enum": ["analysis", "specification", "design_spec", "code", "review"] },
+    "deliverables": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "content"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "content": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "assumptions": { "type": "array", "items": { "type": "string" } },
+    "risks": { "type": "array", "items": { "type": "string" } },
+    "acceptance_criteria_status": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["criterion", "status"],
+        "properties": {
+          "criterion": { "type": "string" },
+          "status": { "type": "string", "enum": ["MET", "PARTIAL", "NOT_MET", "NOT_VERIFIED"] },
+          "evidence": { "type": "string" }
+        }
+      }
+    },
+    "unresolved_issues": { "type": "array", "items": { "type": "string" } },
+    "verification_required": { "type": "array", "items": { "type": "string" } },
+    "external_tools_needed": { "type": "array", "items": { "type": "string" } }
+  }
+}

@@ -91,6 +91,26 @@
       "primary": "google",
       "fallback": ["groq", "openrouter", "ollama"],
       "max_tokens": 4096
+    },
+    "electronics_pcb_designer": {
+      "kind": "specialist", "enabled": true,
+      "primary": "google", "fallback": ["groq", "openrouter", "ollama"], "max_tokens": 4096
+    },
+    "cad_3d_modeler": {
+      "kind": "specialist", "enabled": true,
+      "primary": "groq", "fallback": ["google", "openrouter", "ollama"], "max_tokens": 4096
+    },
+    "firmware_control_engineer": {
+      "kind": "specialist", "enabled": true,
+      "primary": "groq", "fallback": ["google", "ollama"], "max_tokens": 4096
+    },
+    "hardware_validation_engineer": {
+      "kind": "specialist", "enabled": true,
+      "primary": "google", "fallback": ["groq", "ollama"], "max_tokens": 4096
+    },
+    "software_architect": {
+      "kind": "specialist", "enabled": true,
+      "primary": "groq", "fallback": ["google", "ollama"], "max_tokens": 4096
     }
   },
   "execution": {
@@ -99,6 +119,7 @@
     "exponential_backoff": true,
     "request_timeout_ms": 120000,
     "max_parallel_evaluators": 3,
+    "workstream_planning": { "enabled": true, "min_domains": 2, "max_workstreams": 8 },
     "allow_partial_council": true,
     "circuit_breaker_threshold": 3,
     "circuit_breaker_cooldown_sec": 300,

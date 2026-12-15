@@ -1,0 +1,74 @@
+{
+  "generated_at": "2026-12-15T04:28:20.423Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "P1",
+      "desc": "Listado: metadatos seguros, estado de credenciales sin exponerlas, UNKNOWN/NOT AVAILABLE, sin llamadas externas",
+      "category": "simulada (gateway aislado en modo seguro, configuración y store temporales, proveedores simulados)",
+      "status": "PASS",
+      "evidence": {
+        "providers": [
+          "google",
+          "groq",
+          "openrouter",
+          "ollama"
+        ],
+        "http_calls": 0
+      }
+    },
+    {
+      "id": "P2",
+      "desc": "Crear proveedor: validación, solo api_key_env (sin claves), escritura atómica y respaldo con marca de tiempo",
+      "category": "simulada (gateway aislado en modo seguro, configuración y store temporales, proveedores simulados)",
+      "status": "PASS",
+      "evidence": {
+        "backup": "models.2026-12-15T04-28-20-228Z.1dc7f7.json"
+      }
+    },
+    {
+      "id": "P3",
+      "desc": "Rechazos: claves en el cuerpo, tipos no LLM, ids/campos inválidos y variables de entorno sensibles",
+      "category": "simulada (gateway aislado en modo seguro, configuración y store temporales, proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "P4",
+      "desc": "Anti-SSRF: loopback, redes privadas, metadatos, IPv6, formas ofuscadas, credenciales/query y DNS que resuelve a IP interna",
+      "category": "simulada (gateway aislado en modo seguro, configuración y store temporales, proveedores simulados)",
+      "status": "PASS",
+      "evidence": {
+        "rejected_urls": 15
+      }
+    },
+    {
+      "id": "P5",
+      "desc": "Actualizar/habilitar/deshabilitar; no se puede deshabilitar el primario de agentes habilitados; conflicto por config_version",
+      "category": "simulada (gateway aislado en modo seguro, configuración y store temporales, proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "P6",
+      "desc": "Autenticación: sin credenciales 401; sesión sin CSRF 403 en escritura; con CSRF 200; token interno no sirve",
+      "category": "simulada (gateway aislado en modo seguro, configuración y store temporales, proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "P7",
+      "desc": "Prueba de conexión: exige confirmación explícita; con ella consume exactamente 1 solicitud y registra telemetría",
+      "category": "simulada (gateway aislado en modo seguro, configuración y store temporales, proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "P8",
+      "desc": "La configuración real (config/models.json) no se modificó durante las pruebas",
+      "category": "simulada (gateway aislado en modo seguro, configuración y store temporales, proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    }
+  ]
+}

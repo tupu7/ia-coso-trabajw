@@ -1,0 +1,50 @@
+{
+  "generated_at": "2026-12-15T04:28:20.588Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "A1",
+      "desc": "Listado: los 7 agentes originales (instrucciones en solo lectura) + 5 especialistas ejecutables con contrato completo",
+      "category": "simulada (gateway aislado en modo seguro, configuración temporal)",
+      "status": "PASS",
+      "evidence": {
+        "agents": 12
+      }
+    },
+    {
+      "id": "A2",
+      "desc": "Registrar un especialista nuevo cumple el contrato y se persiste; luego se puede configurar (ruta, tokens, deshabilitar)",
+      "category": "simulada (gateway aislado en modo seguro, configuración temporal)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "A3",
+      "desc": "Rechazos de creación: id reservado/duplicado, instrucciones vacías o cortas, proveedor inexistente/deshabilitado, fallback inválido, herramienta desconocida",
+      "category": "simulada (gateway aislado en modo seguro, configuración temporal)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "A4",
+      "desc": "Agentes centrales: ruta y max_tokens editables; no se pueden deshabilitar ni cambiar sus instrucciones; fallbacks nuevos deben estar habilitados",
+      "category": "simulada (gateway aislado en modo seguro, configuración temporal)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "A5",
+      "desc": "Contrato de ejecución: validateSpecialist detecta rol incompleto, ruta inválida y mecanismo no soportado (no basta con añadir un JSON)",
+      "category": "simulada (gateway aislado en modo seguro, configuración temporal)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "A6",
+      "desc": "La configuración inválida no se escribe (validación global) y siempre hay respaldo del estado anterior",
+      "category": "simulada (gateway aislado en modo seguro, configuración temporal)",
+      "status": "PASS",
+      "evidence": null
+    }
+  ]
+}
