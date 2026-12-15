@@ -1,0 +1,70 @@
+{
+  "generated_at": "2026-12-15T04:28:28.252Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "D1",
+      "desc": "Diagnóstico: cuatro secciones separadas, sin contactar proveedores; integraciones externas ausentes y pruebas en vivo marcadas NOT_TESTED",
+      "category": "simulada (gateway aislado en modo seguro con puertos efímeros, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": {
+        "summary": {
+          "PASS": 17,
+          "FAIL": 0,
+          "WARNING": 7,
+          "BLOCKED": 0,
+          "NOT_TESTED": 8
+        },
+        "overall": "WARNING"
+      }
+    },
+    {
+      "id": "D2",
+      "desc": "Historial registrado tras ejecutar un job: éxito/errores por proveedor distinguidos de la conectividad actual",
+      "category": "simulada (gateway aislado en modo seguro con puertos efímeros, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "D3",
+      "desc": "Identificación exacta de fallos: especialista habilitado sin instrucciones, proveedor primario inexistente o ausente se reportan con id y motivo",
+      "category": "simulada (gateway aislado en modo seguro con puertos efímeros, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": {
+        "failed": [
+          "config_structure",
+          "agent_registry",
+          "workstream_registry"
+        ]
+      }
+    },
+    {
+      "id": "D4",
+      "desc": "Credencial ausente se informa por nombre de variable (MISSING) sin valores; proveedor deshabilitado sin clave no es error",
+      "category": "simulada (gateway aislado en modo seguro con puertos efímeros, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "D5",
+      "desc": "Smoke del gateway aislado: login/sesión, envío autenticado, idempotencia, estado, resultado, historial, recuperación, administración y diagnóstico",
+      "category": "simulada (gateway aislado en modo seguro con puertos efímeros, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "D6",
+      "desc": "Activos estáticos de la UI: index.html con navegación, render.js sin autenticación, script inline con sintaxis válida; CSP intacta",
+      "category": "simulada (gateway aislado en modo seguro con puertos efímeros, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "D7",
+      "desc": "Render de proveedores, agentes y diagnóstico: escapa contenido, muestra NOT_CHECKED/CONFIGURED y fallos",
+      "category": "simulada (gateway aislado en modo seguro con puertos efímeros, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    }
+  ]
+}

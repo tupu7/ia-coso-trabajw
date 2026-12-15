@@ -3,12 +3,13 @@
 <style>
 :root{--bg:#fff;--fg:#1a1a1a;--mut:#666;--bd:#d9d9d9;--ac:#2f5bea;--ok:#1a7f37;--bad:#c62828;--warn:#9a6700}
 @media(prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--mut:#9a9a9a;--bd:#333;--ac:#7c9cff;--ok:#56d364;--bad:#ff6b6b;--warn:#e3b341}}
-body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:860px;margin:0 auto;padding:16px}
+body{font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--fg);max-width:980px;margin:0 auto;padding:16px}
 textarea,input[type="password"]{width:100%;box-sizing:border-box;background:transparent;color:inherit;border:1px solid var(--bd);border-radius:8px;padding:10px;font:inherit}
 button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;cursor:pointer}button:disabled{opacity:.5;cursor:default}button.sec{background:transparent;color:var(--fg);border:1px solid var(--bd)}
 .card{border:1px solid var(--bd);border-radius:10px;padding:12px;margin:12px 0}.mut{color:var(--mut);font-size:13px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 pre{white-space:pre-wrap;word-break:break-word;background:rgba(127,127,127,.1);padding:10px;border-radius:8px;overflow-x:auto}
 .tag{padding:2px 8px;border-radius:99px;border:1px solid var(--bd);font-size:12px}.APPROVED,.completed{color:var(--ok)}.REJECTED,.failed{color:var(--bad)}.APPROVED_WITH_RESERVATIONS,.INSUFFICIENT_EVIDENCE,.interrupted{color:var(--warn)}
+details{border:1px solid var(--bd);border-radius:8px;padding:6px 10px;margin:6px 0}summary{cursor:pointer}table{border-collapse:collapse;width:100%;font-size:13px}td,th{border:1px solid var(--bd);padding:3px 6px;text-align:left}.mut.tag,.tag.mut{color:var(--mut)}nav{display:flex;gap:8px;margin:8px 0}nav button.on{background:var(--ac);color:#fff}form.inline label{display:block;margin:6px 0 2px}form.inline input,form.inline select,form.inline textarea{width:100%;box-sizing:border-box;background:transparent;color:inherit;border:1px solid var(--bd);border-radius:8px;padding:6px;font:inherit}
 #login-screen{max-width:400px;margin:80px auto;text-align:left}
 </style></head><body>
 <div id="login-screen" style="display:none">
@@ -30,10 +31,15 @@ pre{white-space:pre-wrap;word-break:break-word;background:rgba(127,127,127,.1);p
     <h1>Multiagent Council</h1>
     <button class="sec" id="logout-btn">Cerrar Sesión</button>
   </div>
-  <div class="card"><label class="mut" for="req">Petición</label><textarea id="req" rows="6" placeholder="Describe la tarea…"></textarea>
+  <nav><button class="sec on" data-view="jobs">Trabajos</button><button class="sec" data-view="providers">Proveedores</button><button class="sec" data-view="agents">Agentes</button><button class="sec" data-view="diag">Diagnóstico</button></nav>
+  <div id="view-jobs"><div class="card"><label class="mut" for="req">Petición</label><textarea id="req" rows="6" placeholder="Describe la tarea…"></textarea>
   <div class="row" style="margin-top:8px"><button id="send">Enviar trabajo</button><button class="sec" id="again" disabled>Repetir la misma petición</button><button class="sec" id="hist">Historial</button><span id="msg" class="mut"></span></div></div>
-  <div id="out"></div>
+  <div id="out"></div></div>
+  <div id="view-providers" style="display:none"><div id="prov-out"></div><div class="card"><h3>Registrar proveedor de modelos de lenguaje</h3><p class="mut">Solo LLM (Gemini, OpenAI-compatible, Ollama). Se guarda el NOMBRE de la variable de entorno de la clave, nunca la clave.</p><form class="inline" id="prov-form"><label>id</label><input name="id" required><label>tipo</label><select name="type"><option>openai_compatible</option><option>gemini</option><option>ollama</option></select><label>base_url</label><input name="base_url" required><label>modelo</label><input name="model" required><label>api_key_env (nombre de la variable)</label><input name="api_key_env"><div class="row" style="margin-top:8px"><button type="submit">Registrar</button><span id="prov-msg" class="mut"></span></div></form></div></div>
+  <div id="view-agents" style="display:none"><div id="agent-out"></div><div class="card"><h3>Registrar especialista</h3><form class="inline" id="agent-form"><label>id</label><input name="id" required><label>nombre</label><input name="name" required><label>propósito</label><input name="purpose" required><label>categoría</label><select name="category"><option>electronics</option><option>mechanical</option><option>firmware</option><option>software</option><option>validation</option><option>integration</option><option>research</option><option>other</option></select><label>proveedor primario</label><input name="primary" required><label>instrucciones de sistema</label><textarea name="system_instructions" rows="4" required></textarea><div class="row" style="margin-top:8px"><button type="submit">Registrar</button><span id="agent-msg" class="mut"></span></div></form></div></div>
+  <div id="view-diag" style="display:none"><div class="row"><button class="sec" id="diag-refresh">Actualizar diagnóstico</button><span class="mut">No contacta proveedores externos.</span></div><div id="diag-out"></div></div>
 </div>
+<script src="/assets/render.js"></script>
 
 <script>
 let csrfToken = null;
@@ -107,8 +113,28 @@ function watch(id){clearInterval(timer);const tick=async()=>{const s=await j('/j
  else if(b.status==='failed'){clearInterval(timer);h+=`<p class="failed">${esc(b.last_error?.message||'Falló')}</p><button class="sec" id="rec">Reintentar recuperación</button>`}
  else if(b.status==='interrupted'||b.status==='queued'){h+=`<p class="mut">En espera de que el módulo de recuperación o n8n lo retome…</p>`}
  $('out').innerHTML=h+'</div>';const rec=$('rec');if(rec)rec.onclick=async()=>{await j('/recover?id='+id,{method:'POST'});watch(id)}};tick();timer=setInterval(tick,4000)}
+function showView(v){for(const x of ['jobs','providers','agents','diag'])$('view-'+x).style.display=x===v?'block':'none';document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.view===v));if(v==='providers')loadProviders();if(v==='agents')loadAgents();if(v==='diag')loadDiag()}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>showView(b.dataset.view));
+const R=()=>window.CouncilRender;
+async function openDetail(id){clearInterval(timer);const tick=async()=>{const r=await j('/jobs/detail?id='+id);if(r.status===401){checkSession();return}if(!r.body||!r.body.overview){$('out').innerHTML='<p class="failed">No se pudo cargar el detalle.</p>';return}
+ $('out').innerHTML='<div class="row"><button class="sec" id="back">← Historial</button></div>'+R().renderJobDetail(r.body);$('back').onclick=()=>$('hist').click();const st=r.body.overview.execution_status;if(st==='completed'||st==='failed')clearInterval(timer)};tick();timer=setInterval(tick,5000)}
+async function loadProviders(){const r=await j('/admin/providers');if(!r.body||!r.body.providers){$('prov-out').innerHTML='<p class="failed">Error</p>';return}$('prov-out').innerHTML=R().renderProviders(r.body);window._cfgVersion=r.body.config_version;
+ $('prov-out').querySelectorAll('button[data-act]').forEach(b=>b.onclick=async()=>{const id=b.dataset.id;let res;
+  if(b.dataset.act==='toggle')res=await j('/admin/providers/'+id,{method:'PUT',body:JSON.stringify({enabled:b.dataset.enabled!=='true'})});
+  else if(b.dataset.act==='model'){const m=prompt('Nuevo modelo para '+id);if(!m)return;res=await j('/admin/providers/'+id,{method:'PUT',body:JSON.stringify({model:m})})}
+  else if(b.dataset.act==='test'){if(!confirm('Esta prueba consume 1 solicitud externa real de '+id+'. ¿Continuar?'))return;res=await j('/admin/providers/'+id+'/test',{method:'POST',body:JSON.stringify({confirm_external_request:true})});alert(res.body.ok?'Conexión OK ('+res.body.latency_ms+' ms)':'Fallo: '+(res.body.error||res.status));return loadProviders()}
+  if(res&&res.status>=400)alert((res.body&&res.body.error)||res.status);loadProviders()})}
+$('prov-form').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));if(!f.api_key_env)delete f.api_key_env;const r=await j('/admin/providers',{method:'POST',body:JSON.stringify(f)});$('prov-msg').textContent=r.status===201?'Registrado':((r.body&&r.body.error)||r.status);if(r.status===201){e.target.reset();loadProviders()}};
+async function loadAgents(){const r=await j('/admin/agents');if(!r.body||!r.body.agents){$('agent-out').innerHTML='<p class="failed">Error</p>';return}$('agent-out').innerHTML=R().renderAgents(r.body);
+ $('agent-out').querySelectorAll('button[data-act]').forEach(b=>b.onclick=async()=>{const id=b.dataset.id;let res;
+  if(b.dataset.act==='toggle')res=await j('/admin/agents/'+id,{method:'PUT',body:JSON.stringify({enabled:b.dataset.enabled!=='true'})});
+  else{const p=prompt('Proveedor primario de '+id);if(!p)return;const fb=prompt('Fallbacks separados por coma (vacío = ninguno)','')||'';res=await j('/admin/agents/'+id,{method:'PUT',body:JSON.stringify({primary:p.trim(),fallback:fb.split(',').map(x=>x.trim()).filter(Boolean)})})}
+  if(res&&res.status>=400)alert((res.body&&(res.body.details?res.body.error+': '+res.body.details.join('; '):res.body.error))||res.status);loadAgents()})}
+$('agent-form').onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));const r=await j('/admin/agents',{method:'POST',body:JSON.stringify(f)});$('agent-msg').textContent=r.status===201?'Registrado':((r.body&&(r.body.details?r.body.error+': '+r.body.details.join('; '):r.body.error))||r.status);if(r.status===201){e.target.reset();loadAgents()}};
+async function loadDiag(){const r=await j('/admin/diagnostics');$('diag-out').innerHTML=r.body&&r.body.sections?R().renderDiagnostics(r.body):'<p class="failed">Error</p>'}
+$('diag-refresh').onclick=loadDiag;
 $('hist').onclick=async()=>{const r=await j('/jobs');if(r.status===401){checkSession();return;}$('out').innerHTML=(r.body?.jobs||[]).map(x=>`<div class="card row"><span class="tag ${esc(x.status)}">${esc(x.status)}</span><span style="flex:1">${esc(x.request)}</span><button class="sec" data-id="${esc(x.execution_id)}">Abrir</button></div>`).join('')||'<p class="mut">Sin trabajos.</p>';
- $('out').querySelectorAll('button[data-id]').forEach(b=>b.onclick=()=>watch(b.dataset.id))};
+ $('out').querySelectorAll('button[data-id]').forEach(b=>b.onclick=()=>openDetail(b.dataset.id))};
 
 checkSession();
 </script></body></html>

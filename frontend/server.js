@@ -9,6 +9,11 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { createStore } = require('../src/store');
 const { runOrResumeExecution, runStage, nextStage, STAGES } = require('../src/orchestrator');
+const cfgMgr = require('../src/config_manager');
+const { loadConfig } = require('../src/config_loader');
+const { callSingleProvider } = require('../src/provider_client');
+const { buildJobDetail } = require('../src/job_detail');
+const { runDiagnostics } = require('../src/diagnostics');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_BODY = 256 * 1024;
@@ -49,6 +54,8 @@ async function startGateway(opts = {}) {
   const staleSec = Number(env.RECOVERY_STALE_SEC || 120);
   const configOverrides = opts.configOverrides || {};
   const errorRing = [];
+  const lastLiveTests = {};
+  const adminOpts = { configOverrides, allowPrivateProviderUrls: Boolean(opts.allowPrivateProviderUrls), dnsLookup: opts.dnsLookup || null };
   let pool = null;
   let store;
   if (opts.store) store = opts.store;
@@ -204,7 +211,7 @@ async function startGateway(opts = {}) {
     const url = new URL(req.url, 'http://x');
     const route = `${req.method} ${url.pathname}`;
     try {
-      if (req.method === 'OPTIONS') return send(req, res, 204, '', { 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type,Idempotency-Key,X-CSRF-Token' });
+      if (req.method === 'OPTIONS') return send(req, res, 204, '', { 'Access-Control-Allow-Methods': 'GET,POST,PUT,OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type,Idempotency-Key,X-CSRF-Token' });
       
       // Rutas de Autenticación de Dashboard
       if (route === 'GET /auth/session') {
@@ -305,9 +312,45 @@ async function startGateway(opts = {}) {
         const out = []; for (const i of ids) out.push({ execution_id: i, ...(await dispatch(i)) });
         return send(req, res, 202, { recovered: out });
       }
+      if (route === 'GET /assets/render.js') {
+        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
+        return res.end(fs.readFileSync(path.join(__dirname, 'render.js')));
+      }
+      if (route === 'GET /jobs/detail') {
+        const id = url.searchParams.get('id') || '';
+        if (!UUID.test(id)) return send(req, res, 400, { error: 'Parámetro "id" inválido (se espera un UUID).' });
+        const row = await store.getExecution(id);
+        if (!row) return send(req, res, 404, { error: 'not_found' });
+        const [runs, events, telemetry, workstreams] = await Promise.all([store.getEvaluatorRuns(id), store.getEvents(id), store.getTelemetry(id), store.getWorkstreams(id)]);
+        return send(req, res, 200, buildJobDetail({ row, runs, events, telemetry, workstreams }));
+      }
+      // ---- Administración (misma autenticación de sesión/Bearer + CSRF en métodos de escritura) ----
+      if (route === 'GET /admin/providers') return send(req, res, 200, await cfgMgr.listProviders({ store, opts: adminOpts, env: process.env }));
+      if (route === 'POST /admin/providers') return send(req, res, 201, await cfgMgr.createProvider({ body: await readBody(req), opts: adminOpts }));
+      const pm = /^\/admin\/providers\/([a-z][a-z0-9_]{1,31})(\/test)?$/.exec(url.pathname);
+      if (pm && req.method === 'PUT' && !pm[2]) return send(req, res, 200, await cfgMgr.updateProvider({ id: pm[1], body: await readBody(req), opts: adminOpts }));
+      if (pm && req.method === 'POST' && pm[2]) {
+        const body = await readBody(req);
+        if (body.confirm_external_request !== true) return send(req, res, 400, { error: 'Esta prueba consume 1 solicitud externa real. Envíe confirm_external_request=true para confirmarlo.' });
+        const cfg = loadConfig(configOverrides); const pc = cfg.providers[pm[1]];
+        if (!pc) return send(req, res, 404, { error: 'provider_not_found' });
+        if (!pc.enabled) return send(req, res, 409, { error: 'El proveedor está deshabilitado' });
+        const resv = await store.reserveProviderCall(pm[1], pc.free_tier_limits?.rpd ?? null);
+        if (!resv.allowed) return send(req, res, 429, { error: 'Cuota diaria agotada; la prueba no se ejecutó' });
+        const r = await callSingleProvider({ providerName: pm[1], providerCfg: pc, systemPrompt: 'Responde únicamente con el JSON {"ok":true}', userPrompt: 'ping', maxTokens: 32, timeoutMs: Math.min(cfg.execution.request_timeout_ms || 30000, 30000) });
+        const u = r.usage || {};
+        await store.recordTelemetry({ execution_id: null, stage: 'provider_test', agent: 'provider_test', provider: pm[1], model: pc.model, attempt: 1, latency_ms: r.latencyMs, http_status: r.status, success: Boolean(r.ok), outcome: r.ok ? 'success' : 'http_error', error_message: r.ok ? null : r.error, prompt_tokens: u.prompt_tokens, completion_tokens: u.completion_tokens, total_tokens: u.total_tokens, usage_available: Boolean(u.available) });
+        lastLiveTests[pm[1]] = { ok: Boolean(r.ok), at: new Date().toISOString(), error: r.ok ? null : String(r.error).slice(0, 200) };
+        return send(req, res, 200, { provider: pm[1], consumed_external_request: true, ok: Boolean(r.ok), http_status: r.status ?? null, latency_ms: r.latencyMs ?? null, error: r.ok ? null : String(r.error).slice(0, 200) });
+      }
+      if (route === 'GET /admin/agents') return send(req, res, 200, cfgMgr.listAgents({ opts: adminOpts }));
+      if (route === 'POST /admin/agents') return send(req, res, 201, await cfgMgr.createAgent({ body: await readBody(req), opts: adminOpts }));
+      const am = /^\/admin\/agents\/([a-z][a-z0-9_]{2,47})$/.exec(url.pathname);
+      if (am && req.method === 'PUT') return send(req, res, 200, await cfgMgr.updateAgent({ id: am[1], body: await readBody(req), opts: adminOpts }));
+      if (route === 'GET /admin/diagnostics') return send(req, res, 200, await runDiagnostics({ store, opts: adminOpts, env: process.env, gateway: { insecureNoAuth: Boolean(opts.insecureNoAuth), activeRuns: activeRuns.size, lastLiveTests } }));
       return send(req, res, 404, { error: 'route_not_found' });
     } catch (e) {
-      if (e.status) return send(req, res, e.status, { error: e.message }, e.status === 413 ? { Connection: 'close' } : {});
+      if (e.status) return send(req, res, e.status, { error: e.message, ...(e.details ? { details: e.details } : {}) }, e.status === 413 ? { Connection: 'close' } : {});
       log('error', 'public_handler', { route, error: e.message });
       return send(req, res, 500, { error: 'internal_error' });
     }
@@ -386,7 +429,7 @@ async function startGateway(opts = {}) {
     if (!v.authed) {
       // Únicas rutas sin token ni sesión: sonda de salud mínima, página estática, comprobación de sesión y login/logout
       if (kind === 'public' && req.method === 'GET' && path === '/health') { let db = false; try { db = await store.healthCheck(); } catch { db = false; } return send(req, res, db ? 200 : 503, { status: db ? 'ok' : 'degraded' }); }
-      if (kind === 'public' && req.method === 'GET' && (path === '/' || path === '/index.html' || path === '/auth/session')) return handler(req, res);
+      if (kind === 'public' && req.method === 'GET' && (path === '/' || path === '/index.html' || path === '/auth/session' || path === '/assets/render.js')) return handler(req, res);
       if (kind === 'public' && req.method === 'POST' && path === '/auth/login') return handler(req, res);
       return send(req, res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
     }
