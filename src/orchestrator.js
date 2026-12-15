@@ -108,9 +108,15 @@ async function stageCouncil({ executionId, store, config, state }) {
   const errorLogs = [...(state.error_logs || [])];
   let totalRetries = state.retry_count || 0;
 
-  // Tres evaluadores independientes en paralelo real (Promise.all). Cada uno persiste su propio resultado.
-  await Promise.all(evaluatorDefs.map(async (evalCfg) => {
-    if (existingSuccessRoles.has(evalCfg.role)) return;
+  // Fase 1: Concurrencia configurable basada en max_parallel_evaluators
+  const maxParallel = Number(config.execution?.max_parallel_evaluators || 3);
+  let index = 0;
+  async function runNext() {
+    if (index >= evaluatorDefs.length) return;
+    const evalCfg = evaluatorDefs[index++];
+    if (existingSuccessRoles.has(evalCfg.role)) {
+      return runNext();
+    }
     const key = `council_${evalCfg.role.toLowerCase()}`;
     const { systemPrompt, userPrompt } = buildAgentMessages('council_evaluator', state, { evaluator_role: evalCfg.role });
     const startedAt = new Date().toISOString();
@@ -137,7 +143,14 @@ async function stageCouncil({ executionId, store, config, state }) {
     }
     await store.appendEvent({ execution_id: executionId, stage: key, event_type: 'council_branch_finished',
       message: `${key} ${res.ok ? 'ok' : 'failed'}`, metadata: { started_at: startedAt, finished_at: new Date().toISOString() } });
-  }));
+    return runNext();
+  }
+
+  const workers = [];
+  for (let w = 0; w < Math.min(maxParallel, evaluatorDefs.length); w++) {
+    workers.push(runNext());
+  }
+  await Promise.all(workers);
 
   const allRuns = await store.getEvaluatorRuns(executionId);
   const valid = allRuns.filter((r) => r.status === 'success' && r.parsed_json);
@@ -155,18 +168,38 @@ async function stageFinalJudge({ executionId, store, config, state }) {
   const validEvaluations = allRuns.filter((r) => r.status === 'success' && r.parsed_json).map((r) => r.parsed_json);
   const auditCompleteness = getAuditCompleteness(validEvaluations.length);
 
-  if (validEvaluations.length === 0) {
+  if (validEvaluations.length === 0 || validEvaluations.length === 1) {
     const haltedResult = {
-      final_verdict: 'INSUFFICIENT_EVIDENCE', final_score: 0, audit_completeness: 'NONE',
-      executive_summary: 'Audit halted: zero Council evaluations succeeded.',
+      final_verdict: 'INSUFFICIENT_EVIDENCE', final_score: validEvaluations[0]?.overall_score || 0, audit_completeness: auditCompleteness,
+      executive_summary: validEvaluations.length === 0 ? 'Audit halted: zero Council evaluations succeeded.' : 'Audit halted: only 1 Council evaluation succeeded (policy requires at least 2 for conditional or 3 for full approval).',
       confirmed_errors: [], disputed_findings: [],
-      unresolved_issues: ['No Council evaluator returned a valid evaluation.'], requirements_compliance: [],
+      unresolved_issues: [validEvaluations.length === 0 ? 'No Council evaluator returned a valid evaluation.' : 'Insufficient Council evaluations (1/3). Full or partial approval prohibited by policy.'],
+      requirements_compliance: [],
       final_solution: state.refined_solution?.refined_solution || state.executor_output?.solution || '',
-      recommended_actions: ['Inspect provider health and retry execution recovery.'],
-      reasoning_summary: 'Policy requires at least 2 evaluations for conditional approval or 3 for full approval.',
+      recommended_actions: ['Ensure at least 2-3 Council evaluations succeed before final judgment.'],
+      reasoning_summary: 'Policy enforcement: insufficient valid evaluations to issue an approval.',
+      gate_notes: [validEvaluations.length === 0 ? '0 evaluaciones: INSUFFICIENT_EVIDENCE' : '1/3 evaluaciones: INSUFFICIENT_EVIDENCE por política estricta'],
     };
     return store.updateExecution(executionId, {
-      final_verdict: 'INSUFFICIENT_EVIDENCE', final_result: haltedResult, audit_completeness: 'NONE',
+      final_verdict: 'INSUFFICIENT_EVIDENCE', final_result: haltedResult, audit_completeness: auditCompleteness,
+      execution_status: 'completed', current_stage: 'completed', lease_owner: null, lease_until: null,
+    });
+  }
+
+  if (validEvaluations.length === 1) {
+    const haltedResult = {
+      final_verdict: 'INSUFFICIENT_EVIDENCE', final_score: validEvaluations[0].overall_score || 0, audit_completeness: auditCompleteness,
+      executive_summary: 'Audit halted: Only 1/3 Council evaluations succeeded. Full approval prohibited.',
+      confirmed_errors: [], disputed_findings: [],
+      unresolved_issues: ['Insufficient Council evaluations (1/3). Policy requires at least 2 for conditional or 3 for full approval.'],
+      requirements_compliance: [],
+      final_solution: state.refined_solution?.refined_solution || state.executor_output?.solution || '',
+      recommended_actions: ['Ensure all Council evaluators succeed before requesting final judgment.'],
+      reasoning_summary: 'Policy enforcement: 1/3 evaluations results in INSUFFICIENT_EVIDENCE.',
+      gate_notes: ['1/3 evaluaciones: asignado INSUFFICIENT_EVIDENCE por política estricta'],
+    };
+    return store.updateExecution(executionId, {
+      final_verdict: 'INSUFFICIENT_EVIDENCE', final_result: haltedResult, audit_completeness: auditCompleteness,
       execution_status: 'completed', current_stage: 'completed', lease_owner: null, lease_until: null,
     });
   }
