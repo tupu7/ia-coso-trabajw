@@ -1,0 +1,99 @@
+{
+  "generated_at": "2026-12-15T04:28:23.728Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "W1",
+      "desc": "Planificador: el ejemplo del dron produce 6 workstreams con especialista, proveedor/modelo, dependencias y criterios; una petición simple no se descompone",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "W2",
+      "desc": "Ejecución completa del dron: dependencias respetadas, estados honestos (partial por herramientas externas), telemetría por workstream y compuerta WS1",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": {
+        "statuses": {
+          "ws_electronic_architecture": "completed",
+          "ws_pcb_schematic_layout": "partial",
+          "ws_mechanical_3d": "partial",
+          "ws_firmware_control": "partial",
+          "ws_integration": "completed",
+          "ws_validation_review": "completed"
+        },
+        "verdict": "APPROVED_WITH_RESERVATIONS",
+        "peak": 3
+      }
+    },
+    {
+      "id": "W3",
+      "desc": "Concurrencia: se respeta max_parallel_evaluators (1 = secuencial; 3 = solapamiento real, nunca más de 3) tanto en workstreams como en el Council",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": {
+        "limit1_peak": 1,
+        "limit3_peak": 3
+      }
+    },
+    {
+      "id": "W4",
+      "desc": "Fallo de un workstream raíz: sus dependientes quedan blocked_dependency_failed SIN llamar al modelo; los independientes continúan y el resultado lo declara",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": {
+        "failed": 5
+      }
+    },
+    {
+      "id": "W5",
+      "desc": "Si TODOS los workstreams fallan la ejecución falla con error claro (no se inventa una solución)",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "W6",
+      "desc": "Persistencia: los workstreams sobreviven a reinicios (nuevo store sobre el mismo archivo) y la reanudación no repite llamadas a especialistas",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "W7",
+      "desc": "Recuperación a mitad de etapa: un workstream \"running\" huérfano se reintenta y los ya terminados no se repiten",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "W8",
+      "desc": "Especialista no disponible: el workstream falla explícitamente (no se degrada a una respuesta LLM genérica); un especialista de la misma categoría puede sustituirlo",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "W9",
+      "desc": "Cancelación: abortar la señal detiene los workstreams en curso sin marcar la ejecución como failed ni lanzar más llamadas",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "W10",
+      "desc": "Política del juez intacta con workstreams: 3 REJECT -> REJECTED por R2; crítico confirmado -> REJECTED por R1; las notas de R1–R4 se conservan",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "W11",
+      "desc": "Petición no multidisciplinar: pipeline clásico idéntico (sin llamadas a especialistas, plan multidisciplinary=false, sin workstreams)",
+      "category": "simulada (proveedores HTTP simulados, store y configuración temporales)",
+      "status": "PASS",
+      "evidence": null
+    }
+  ]
+}

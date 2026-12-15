@@ -4,6 +4,8 @@ const { loadConfig, loadSchema } = require('./config_loader');
 const { buildAgentMessages } = require('./prompt_builder');
 const { executeWithResilience, throwIfAborted } = require('./provider_client');
 const { LeaseLostError } = require('./store');
+const { runPool } = require('./concurrency');
+const { buildWorkstreamPlan, runWorkstreams, consolidate, summarizeWorkstream, USABLE } = require('./workstreams');
 
 /** Envuelve el store: toda escritura de la ejecución exige el fencing token vigente; si el lease se perdió, lanza LeaseLostError. */
 function fencedStore(store, fence) {
@@ -12,6 +14,8 @@ function fencedStore(store, fence) {
     if (p === 'updateExecution') return (id, patch) => { guard(); return t.updateExecution(id, patch, fence); };
     if (p === 'saveEvaluatorRun') return (run) => { guard(); return t.saveEvaluatorRun(run, fence); };
     if (p === 'appendEvent') return (event) => { guard(); return t.appendEvent(event, fence); };
+    if (p === 'recordTelemetry') return (entry) => { guard(); return t.recordTelemetry(entry, fence); };
+    if (p === 'saveWorkstream') return (ws) => { guard(); return t.saveWorkstream(ws, fence); };
     const v = t[p]; return typeof v === 'function' ? v.bind(t) : v;
   } });
 }
@@ -20,7 +24,7 @@ function fencedStore(store, fence) {
 // invocables por separado (runStage) para que los workflows de n8n puedan dirigirlas.
 // La lógica de cada etapa es la original; runOrResumeExecution sigue existiendo con el mismo contrato.
 
-const STAGES = ['prompt_engineer', 'executor', 'refiner', 'council', 'final_judge'];
+const STAGES = ['prompt_engineer', 'decomposition', 'workstreams', 'executor', 'refiner', 'council', 'final_judge'];
 
 function buildChain(agentCfg) {
   return [agentCfg.primary, ...(agentCfg.fallback || [])];
@@ -38,6 +42,10 @@ function nextStage(state) {
   if (!state) return null;
   if (state.execution_status === 'completed') return 'done';
   if (!state.optimized_prompt) return 'prompt_engineer';
+  // Descomposición: ejecuciones antiguas sin plan que ya pasaron del Executor no la necesitan (compatibilidad).
+  const plan = state.workstream_plan;
+  if (!plan && !state.executor_output) return 'decomposition';
+  if (plan && plan.multidisciplinary && !plan.workstreams_done && !state.executor_output) return 'workstreams';
   if (!state.executor_output) return 'executor';
   if (!state.refined_solution) return 'refiner';
   // El council se considera terminado cuando sus resultados fueron persistidos en la ejecución
@@ -64,9 +72,39 @@ async function stagePromptEngineer({ executionId, store, config, state, signal =
   });
 }
 
+/** Descomposición determinista: decide si la petición es multidisciplinar y persiste los workstreams. Sin llamadas a modelos. */
+async function stageDecomposition({ executionId, store, config, state }) {
+  await store.updateExecution(executionId, { current_stage: 'decomposition' });
+  const plan = buildWorkstreamPlan({ request: state.original_request, config });
+  const { workstreams, ...meta } = plan;
+  if (!plan.multidisciplinary) return store.updateExecution(executionId, { workstream_plan: { ...meta, created_at: new Date().toISOString() } });
+  for (const ws of workstreams) await store.saveWorkstream({ ...ws, execution_id: executionId });
+  await store.appendEvent({ execution_id: executionId, stage: 'decomposition', event_type: 'workstreams_planned',
+    message: `Petición multidisciplinar: ${workstreams.length} workstreams (${meta.domains_detected.join(', ')})`, metadata: { workstream_ids: workstreams.map((w) => w.workstream_id) } });
+  return store.updateExecution(executionId, { workstream_plan: { ...meta, workstream_ids: workstreams.map((w) => w.workstream_id), workstreams_done: false, created_at: new Date().toISOString() } });
+}
+
+async function stageWorkstreams({ executionId, store, config, state, signal = null }) {
+  await store.updateExecution(executionId, { current_stage: 'workstreams' });
+  const r = await runWorkstreams({ executionId, store, config, state, signal });
+  const usable = r.workstreams.filter((w) => USABLE.has(w.status));
+  if (!usable.length) throw new Error('Todos los workstreams fallaron o quedaron bloqueados: no hay entregables que consolidar');
+  const providerUsed = { ...(state.provider_used || {}) };
+  let retries = state.retry_count || 0;
+  for (const w of r.workstreams) {
+    providerUsed[`workstream:${w.workstream_id}`] = USABLE.has(w.status) ? `${w.provider}:${w.model}` : w.status;
+    retries += (w.result && w.result.execution && w.result.execution.retries) || 0;
+  }
+  return store.updateExecution(executionId, {
+    workstream_plan: { ...state.workstream_plan, workstreams_done: true, peak_concurrency: r.peak_concurrency, concurrency_limit: r.limit, finished_at: new Date().toISOString() },
+    provider_used: providerUsed, retry_count: retries,
+  });
+}
+
 async function stageExecutor({ executionId, store, config, state, signal = null }) {
   await store.updateExecution(executionId, { current_stage: 'executor' });
-  const { systemPrompt, userPrompt } = buildAgentMessages('executor', state);
+  const wsList = state.workstream_plan && state.workstream_plan.multidisciplinary ? (await store.getWorkstreams(executionId)).map((w) => summarizeWorkstream(w, { withDeliverables: true })) : null;
+  const { systemPrompt, userPrompt } = buildAgentMessages('executor', state, { workstreams: wsList });
   const res = await executeWithResilience({
     executionId, stage: 'executor', providerChain: buildChain(config.agents.executor),
     config, store, systemPrompt, userPrompt, schema: loadSchema('executor.schema.json'),
@@ -123,19 +161,15 @@ async function stageCouncil({ executionId, store, config, state, signal = null }
   const errorLogs = [...(state.error_logs || [])];
   let totalRetries = state.retry_count || 0;
 
-  // Tres evaluadores independientes en paralelo real. Cada uno persiste su propio resultado.
-  // Controlador hijo: se aborta si el padre se aborta (lease perdido) o si una rama falla, para que
-  // ninguna rama quede huérfana llamando a proveedores o escribiendo tras el fallo de otra.
-  const branchAbort = new AbortController();
-  const onParentAbort = () => branchAbort.abort(signal.reason);
-  if (signal) { if (signal.aborted) branchAbort.abort(signal.reason); else signal.addEventListener('abort', onParentAbort, { once: true }); }
-  const branchSignal = branchAbort.signal;
-  const branches = await Promise.allSettled(evaluatorDefs.map(async (evalCfg) => {
-    try {
+  // Evaluadores independientes. La concurrencia respeta execution.max_parallel_evaluators (por defecto 3 = los tres a la vez).
+  // runPool aborta las demás ramas si una falla o si se pierde el lease, y espera a que terminen antes de propagar.
+  const wsStatus = state.workstream_plan && state.workstream_plan.multidisciplinary ? (await store.getWorkstreams(executionId)).map((w) => summarizeWorkstream(w)) : null;
+  const evalLimit = Math.max(1, Math.floor(Number(config.execution.max_parallel_evaluators) || evaluatorDefs.length));
+  await runPool(evaluatorDefs, evalLimit, async (evalCfg, _i, branchSignal) => {
     throwIfAborted(branchSignal);
     if (existingSuccessRoles.has(evalCfg.role)) return;
     const key = `council_${evalCfg.role.toLowerCase()}`;
-    const { systemPrompt, userPrompt } = buildAgentMessages('council_evaluator', state, { evaluator_role: evalCfg.role });
+    const { systemPrompt, userPrompt } = buildAgentMessages('council_evaluator', state, { evaluator_role: evalCfg.role, workstreams: wsStatus });
     const startedAt = new Date().toISOString();
     const res = await executeWithResilience({
       executionId, stage: key, providerChain: buildChain(evalCfg), config, store,
@@ -160,11 +194,7 @@ async function stageCouncil({ executionId, store, config, state, signal = null }
     }
     await store.appendEvent({ execution_id: executionId, stage: key, event_type: 'council_branch_finished',
       message: `${key} ${res.ok ? 'ok' : 'failed'}`, metadata: { started_at: startedAt, finished_at: new Date().toISOString() } });
-    } catch (err) { if (!branchSignal.aborted) branchAbort.abort(err); throw err; }
-  }));
-  if (signal) signal.removeEventListener('abort', onParentAbort);
-  const rejected = branches.find((b) => b.status === 'rejected');
-  if (rejected) throw (signal && signal.aborted ? (signal.reason instanceof Error ? signal.reason : rejected.reason) : rejected.reason);
+  }, signal);
 
   const allRuns = await store.getEvaluatorRuns(executionId);
   const valid = allRuns.filter((r) => r.status === 'success' && r.parsed_json);
@@ -208,6 +238,9 @@ async function stageFinalJudge({ executionId, store, config, state, signal = nul
   const allRuns = await store.getEvaluatorRuns(executionId);
   const validEvaluations = allRuns.filter((r) => r.status === 'success' && r.parsed_json).map((r) => r.parsed_json);
   const auditCompleteness = getAuditCompleteness(validEvaluations.length);
+  const isMulti = Boolean(state.workstream_plan && state.workstream_plan.multidisciplinary);
+  const wsRows = isMulti ? await store.getWorkstreams(executionId) : [];
+  const consolidation = isMulti ? consolidate(wsRows) : null;
 
   if (validEvaluations.length === 0) {
     const haltedResult = {
@@ -218,6 +251,7 @@ async function stageFinalJudge({ executionId, store, config, state, signal = nul
       final_solution: state.refined_solution?.refined_solution || state.executor_output?.solution || '',
       recommended_actions: ['Inspect provider health and retry execution recovery.'],
       reasoning_summary: 'Policy requires at least 2 evaluations for conditional approval or 3 for full approval.',
+      ...(consolidation ? { workstreams_consolidation: consolidation } : {}),
     };
     return store.updateExecution(executionId, {
       final_verdict: 'INSUFFICIENT_EVIDENCE', final_result: haltedResult, audit_completeness: 'NONE',
@@ -225,7 +259,7 @@ async function stageFinalJudge({ executionId, store, config, state, signal = nul
     });
   }
 
-  const { systemPrompt, userPrompt } = buildAgentMessages('final_judge', state, { evaluations: validEvaluations, audit_completeness: auditCompleteness });
+  const { systemPrompt, userPrompt } = buildAgentMessages('final_judge', state, { evaluations: validEvaluations, audit_completeness: auditCompleteness, workstreams: isMulti ? wsRows.map((w) => summarizeWorkstream(w)) : null });
   const judgeRes = await executeWithResilience({
     executionId, stage: 'final_judge', providerChain: buildChain(config.agents.final_judge),
     config, store, systemPrompt, userPrompt, schema: loadSchema('final_judge.schema.json'),
@@ -253,6 +287,11 @@ async function stageFinalJudge({ executionId, store, config, state, signal = nul
   }
   const policy = applyJudgePolicy({ validEvaluations, judgeOutput });
   judgeOutput.final_verdict = policy.verdict; gateNotes.push(...policy.notes);
+  // Compuerta WS1 (solo restringe; R1–R4 no se tocan): con trabajo parcial, fallido o dependiente de herramientas externas no hay aprobación plena.
+  if (consolidation && judgeOutput.final_verdict === 'APPROVED' && (consolidation.partial.length || consolidation.failed.length || consolidation.requires_external_tools.length)) {
+    judgeOutput.final_verdict = 'APPROVED_WITH_RESERVATIONS'; gateNotes.push('WS1: hay workstreams parciales, fallidos o que requieren herramientas externas; aprobación plena no permitida');
+    judgeOutput.recommended_actions.push('Completar o validar manualmente los workstreams parciales/fallidos y las herramientas externas pendientes.');
+  }
   const contradiction = validEvaluations.some((e) => e.verdict === 'REJECT') && validEvaluations.some((e) => e.verdict !== 'REJECT');
 
   return store.updateExecution(executionId, {
@@ -260,6 +299,7 @@ async function stageFinalJudge({ executionId, store, config, state, signal = nul
     final_result: {
       ...judgeOutput, audit_policy_status: auditCompleteness, refinement_skipped: state.refinement_skipped,
       evaluations_received: validEvaluations.length, evaluator_contradiction: contradiction, gate_notes: gateNotes, critical_findings: policy.findings,
+      ...(consolidation ? { workstreams_consolidation: consolidation } : {}),
     },
     audit_completeness: auditCompleteness, provider_used: providerUsed,
     retry_count: (state.retry_count || 0) + judgeRes.retriesUsed,
@@ -268,7 +308,7 @@ async function stageFinalJudge({ executionId, store, config, state, signal = nul
 }
 
 const STAGE_FNS = {
-  prompt_engineer: stagePromptEngineer, executor: stageExecutor, refiner: stageRefiner,
+  prompt_engineer: stagePromptEngineer, decomposition: stageDecomposition, workstreams: stageWorkstreams, executor: stageExecutor, refiner: stageRefiner,
   council: stageCouncil, final_judge: stageFinalJudge,
 };
 
@@ -309,7 +349,7 @@ async function runOrResumeExecution({ executionId, store, configOverrides = {}, 
   let state = await store.getExecution(executionId);
   if (!state) throw new Error(`Execution ${executionId} does not exist`);
   if (state.execution_status === 'completed') return state;
-  for (let guard = 0; guard < 10; guard++) {
+  for (let guard = 0; guard < 14; guard++) {
     const stage = nextStage(state);
     if (stage === 'done') return state;
     throwIfAborted(signal);

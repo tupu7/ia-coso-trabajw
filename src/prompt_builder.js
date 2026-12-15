@@ -25,7 +25,8 @@ function buildAgentMessages(agentType, state, extra = {}) {
         ].join('\n\n'),
       };
 
-    case 'executor':
+    case 'executor': {
+      const ws = Array.isArray(extra.workstreams) && extra.workstreams.length ? extra.workstreams : null;
       return {
         systemPrompt: loadPrompt('02_executor.md'),
         userPrompt: [
@@ -34,8 +35,13 @@ function buildAgentMessages(agentType, state, extra = {}) {
           wrapUntrusted('optimized_prompt', state.optimized_prompt),
           wrapUntrusted('constraints', state.constraints),
           wrapUntrusted('acceptance_criteria', state.acceptance_criteria),
+          ...(ws ? [
+            'La petición es multidisciplinar y fue dividida en workstreams ejecutados por especialistas. Consolida sus resultados en una solución coherente. Respeta el estado de cada workstream: NO presentes como completado ni verificado lo que esté en estado partial, failed o blocked_dependency_failed, y conserva las herramientas externas faltantes y las limitaciones como limitaciones explícitas de tu solución:',
+            wrapUntrusted('workstream_results', ws),
+          ] : []),
         ].join('\n\n'),
       };
+    }
 
     case 'refiner':
       return {
@@ -60,6 +66,7 @@ function buildAgentMessages(agentType, state, extra = {}) {
           wrapUntrusted('optimized_prompt', state.optimized_prompt),
           wrapUntrusted('acceptance_criteria', state.acceptance_criteria),
           wrapUntrusted('refined_solution', state.refined_solution || state.executor_output),
+          ...(Array.isArray(extra.workstreams) && extra.workstreams.length ? [wrapUntrusted('workstream_status', extra.workstreams)] : []),
         ].join('\n\n'),
       };
     }
@@ -77,6 +84,7 @@ function buildAgentMessages(agentType, state, extra = {}) {
           wrapUntrusted('acceptance_criteria', state.acceptance_criteria),
           wrapUntrusted('refined_solution', state.refined_solution || state.executor_output),
           wrapUntrusted('council_evaluations', evaluations),
+          ...(Array.isArray(extra.workstreams) && extra.workstreams.length ? [wrapUntrusted('workstream_status', extra.workstreams)] : []),
         ].join('\n\n'),
       };
     }

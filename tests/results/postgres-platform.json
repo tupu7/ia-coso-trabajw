@@ -1,0 +1,36 @@
+{
+  "generated_at": "2026-12-15T04:29:01.920Z",
+  "node": "v22.23.5",
+  "results": [
+    {
+      "id": "PGP1",
+      "desc": "Migración 04 idempotente: tablas provider_telemetry/workstreams, columnas last_success_at/last_error_at/workstream_plan y CHECK de etapas ampliado",
+      "category": "integración con PostgreSQL real (proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "PGP2",
+      "desc": "Telemetría en PG: tokens nulos cuando no hay uso, enteros cuando existe, y fencing que rechaza al propietario antiguo",
+      "category": "integración con PostgreSQL real (proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "PGP3",
+      "desc": "Workstreams en PG: upsert, orden por seq, JSONB intacto y fencing",
+      "category": "integración con PostgreSQL real (proveedores simulados)",
+      "status": "PASS",
+      "evidence": null
+    },
+    {
+      "id": "PGP4",
+      "desc": "Pipeline multidisciplinar completo sobre PG: workstreams, telemetría con tokens, plan persistido, detalle del job y veredicto con compuerta WS1",
+      "category": "integración con PostgreSQL real (proveedores simulados)",
+      "status": "PASS",
+      "evidence": {
+        "pg_telemetry_rows": 13
+      }
+    }
+  ]
+}
